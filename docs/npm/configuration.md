@@ -73,6 +73,7 @@ export PTK_SCAN_PASSWORD='change-me'
   "ptk": {
     "requireBridge": true,
     "requireFindingsExport": true,
+    "exportTimeoutMs": 0,
     "drainMode": "until-complete",
     "drainTimeoutMs": 120000,
     "immediateAnalysis": true
@@ -85,6 +86,12 @@ export PTK_SCAN_PASSWORD='change-me'
   }
 }
 ```
+
+Native Full exports can take longer on large scans while each engine prepares
+and compresses its report. By default, `ptk.exportTimeoutMs` is `0`, so the
+Agent waits for that export operation to finish; browser, context, or page
+closure still fails immediately. Operators that require a finite CI budget can
+set a positive millisecond value or pass `--ptk-export-timeout-ms`.
 
 For CLI use, prefer passing credentials with `--username-env` and `--password-env` so the config file stays shareable:
 
@@ -99,9 +106,32 @@ npx ptk-scan --config ptk.config.json \
 
 ## Journey Configuration And Precedence
 
+For a login recording followed by exploration, use this config:
+
+```json
+{
+  "version": "ptk-agent-v2-config",
+  "target": { "baseUrl": "https://target.example" },
+  "authentication": {
+    "macroFile": "login.json",
+    "format": "auto",
+    "verificationFile": "auth-verification.json"
+  },
+  "scenario": { "enabled": true, "file": "after-login.md", "inputType": "scenario", "format": "auto" }
+}
+```
+
+Both authentication paths resolve relative to the config file. Supply the
+recording's `PTK_MACRO_SECRET_<NAME>` values through the environment. When
+verification compares the username, also pass `--username-env` and
+`--include-secrets`. See [authentication macros](authenticated-scans.md#authentication-macro)
+for complete recording and verification files. Engines start before login;
+failed verification blocks further exploration. Omit `scenario` to crawl after login.
+
 The `scenario` section represents one journey input. Set `inputType` to
 `scenario` for Markdown/JSON guidance or to `macro` for recorded macro replay;
-one config cannot represent both at the same time.
+that section cannot represent both at the same time. A separate `authentication`
+section supports a login macro before a normal scenario/crawl journey.
 
 | Configuration | Execution order |
 | --- | --- |
@@ -110,6 +140,7 @@ one config cannot represent both at the same time.
 | Agent enabled without a scenario | Crawler baseline → Agent/LLM. |
 | Scenario and Agent enabled | Scenario → crawler baseline → Agent/LLM. |
 | `scenario.inputType: "macro"` | Macro only, even if Agent settings are also enabled. |
+| `authentication.macroFile` with `authentication.verificationFile` | Login macro → verification → scenario/crawler → optional Agent/LLM. |
 
 When macro input is combined with a scenario override or enabled Agent mode,
 macro precedence means those additional journey phases do not execute. PTK
@@ -127,6 +158,7 @@ The full CLI matrix is in [scenario-guided scans](scenarios.md#choose-one-journe
 | `crawler` | Crawl budgets, route hints, form policy, code-signal route discovery, and surface exploration. |
 | `browserProbe` | Page model and DOM observation limits. |
 | `scenario` | One Markdown/JSON scenario or one structured browser macro replayed after PTK engines start. |
+| `authentication` | Login macro and required verification before continuing the browser journey. Cannot combine with an exclusive scenario macro. |
 | `agent` | Optional mock/provider expansion after a crawler or scenario baseline; it is not executed in macro mode. |
 | `profile` | Credentials, personas, form values, and workflow data. |
 | `memory` | Optional site-memory reuse. |

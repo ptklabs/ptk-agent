@@ -95,6 +95,8 @@ const PUBLIC_DOC_EXAMPLE_ALLOWLIST = new Set([
   'agents/docs/module-pack.schema.json',
   'agents/docs/ptk-findings-count.schema.json',
   'agents/docs/scenario.schema.json',
+  'agents/docs/scenario-v3.schema.json',
+  'agents/docs/scenario-v4.schema.json',
   'agents/docs/scenario_brokencrystals.md',
   'agents/docs/scenario_demo.testfire.net.md',
   'agents/docs/scenario_juice_shop.md',

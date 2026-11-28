@@ -14,6 +14,8 @@ The package provides:
 - structured macro import for scan journeys recorded by PTK, ZAP Zest,
   Selenium IDE, or Chrome Recorder.
 
+The standalone `ptk-scan` CLI currently supports Chromium, Chrome and Edge for extension-backed scans. The Firefox artifacts are for supported framework/provider integrations; the CLI does not currently load the packaged Firefox XPI.
+
 The source code and issue tracker are at [ptklabs/ptk-agent](https://github.com/ptklabs/ptk-agent). The package is licensed under [AGPL-3.0-only](https://github.com/ptklabs/ptk-agent/blob/main/LICENSE.txt).
 
 ## Install
@@ -93,6 +95,8 @@ PTK always runs the selected security engines around a browser journey:
 - a scenario runs first and is followed by deterministic crawling;
 - scenario plus Agent mode adds Agent/LLM exploration after that baseline;
 - a recorded macro is exclusive and is the only browser journey.
+- an authentication macro runs with engines active, verifies login, then hands
+  the session to the scenario/crawler and optional Agent expansion.
 
 When a command includes `--macro-file` together with `--scenario` and/or an
 enabled `--agent-mode`, PTK prints a clear pre-browser notice, skips the
@@ -148,7 +152,10 @@ npx ptk-scan https://your-authorised-target.example \
   --require-ptk-findings-export
 ```
 
-Credentials alone do not describe how to log in. Use a scenario for the login journey or configure your existing test framework to perform authentication. See [authenticated scans](authenticated-scans.md) and [scenarios](scenarios.md).
+Credentials alone do not describe how to log in. Use a login scenario, an
+authentication macro, or your existing test framework's authentication flow.
+See [authenticated scans](authenticated-scans.md) for CLI and GitHub Action
+examples for each authentication type, and [scenarios](scenarios.md) for journey ordering.
 
 ## Configuration
 
@@ -169,6 +176,7 @@ Use `ptk.config.json` for a repeatable scan:
   "ptk": {
     "requireBridge": true,
     "requireFindingsExport": true,
+    "exportTimeoutMs": 0,
     "drainMode": "until-complete",
     "drainTimeoutMs": 120000
   },
@@ -180,6 +188,11 @@ Use `ptk.config.json` for a repeatable scan:
   }
 }
 ```
+
+Large native exports may take time to prepare and compress. The default
+`ptk.exportTimeoutMs: 0` waits without a time limit while browser/page failures
+still propagate. Set a positive value, or use `--ptk-export-timeout-ms`, only
+when an operator needs a finite CI export budget.
 
 Validate and run it:
 

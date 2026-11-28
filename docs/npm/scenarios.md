@@ -18,6 +18,7 @@ expansion phase. These inputs are not interchangeable:
 | `--scenario` plus `--macro-file` | PTK reports that scenario/crawler are skipped, then runs the macro only. |
 | `--macro-file` plus `--agent-mode` | PTK reports that Agent/LLM is skipped, then runs the macro only. |
 | All three | PTK reports both skipped inputs, then runs the macro only. |
+| `--auth-macro-file` plus `--auth-verification-file` | Login macro, required verification, then scenario/crawler and optional Agent/LLM. |
 
 “Macro only” describes the browser journey, not the security engines. DAST,
 IAST, SAST, and SCA can all remain active while the macro replays.
@@ -27,12 +28,17 @@ Use a scenario when PTK should perform a known workflow and then continue
 discovering the application. Add an Agent/LLM only when you intentionally want
 an exploratory phase after a valid deterministic baseline.
 
-Conflicts with macro mode are deliberately non-fatal. Notices are written to
+Exclusive-macro precedence notices are deliberately non-fatal. Notices are written to
 stderr before browser launch so they remain visible in local terminals and CI
 logs. PTK also writes `execution-plan.json`, containing requested inputs,
 effective stages, enabled engines, and notice codes. The run then proceeds
 normally; unrelated validation, browser, scan, macro, engine-drain, and policy
 failures retain their normal non-zero behavior.
+
+An authentication macro is different: it performs login before exploration,
+with engines already running. It cannot be combined with `--macro-file`.
+See [authentication macros](authenticated-scans.md#authentication-macro) for
+recording, verification, CLI and GitHub Action examples.
 
 ## Recorded Macro Scans
 
@@ -178,7 +184,9 @@ Run:
 npx ptk-scan https://target.example --scenario scenario.json
 ```
 
-Normal users do not need to write JSON. Markdown is the recommended authoring format.
+Use Markdown for simple journeys. For explicit login selectors, multi-stage
+authentication, frames/popups and required identity verification, use the
+structured [authentication examples](authenticated-scans.md#cli-and-github-action-setup-by-authentication-type).
 
 ## Safety Rules
 
@@ -204,6 +212,8 @@ npx ptk-scan https://target.example \
 ```
 
 The scenario failure remains visible in `scenario-result.json`.
+This option does not bypass required authentication verification. Failed required
+login blocks dependent exploration; it is not a reason to scan as an anonymous user.
 
 ## Agent Assistance
 

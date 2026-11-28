@@ -21,6 +21,16 @@
     "ci"
   ],
   "properties": {
+    "authentication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["macroFile", "verificationFile"],
+      "properties": {
+        "macroFile": { "type": "string", "minLength": 1 },
+        "verificationFile": { "type": "string", "minLength": 1 },
+        "format": { "enum": ["auto", "ptk-flow", "json", "xml", "zest", "side", "chrome-recorder"] }
+      }
+    },
     "version": {
       "const": "ptk-agent-v2-config"
     },
@@ -352,7 +362,7 @@
     "ptk": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "extensionPath", "autoDetectExtension", "requireBridge", "requireFindingsExport", "allowMissing", "exportDrainMs", "drainMode", "drainTimeoutMs", "requireAttackCompletion", "stopWaitForIdle", "immediateAnalysis"],
+      "required": ["enabled", "extensionPath", "autoDetectExtension", "requireBridge", "requireFindingsExport", "allowMissing", "exportDrainMs", "exportTimeoutMs", "drainMode", "drainTimeoutMs", "requireAttackCompletion", "stopWaitForIdle", "immediateAnalysis"],
       "properties": {
         "enabled": { "type": "boolean", "default": true },
         "extensionPath": { "type": ["string", "null"], "minLength": 1 },
@@ -361,6 +371,7 @@
         "requireFindingsExport": { "type": "boolean", "default": false },
         "allowMissing": { "type": "boolean", "default": true },
         "exportDrainMs": { "type": "integer", "minimum": 0, "default": 10000 },
+        "exportTimeoutMs": { "type": "integer", "minimum": 0, "default": 0, "description": "Native export operation timeout. Zero waits without a time limit; page, context, and browser failures still reject the operation." },
         "drainMode": { "type": "string", "enum": ["off", "brief", "until-idle", "until-complete"], "default": "off" },
         "drainTimeoutMs": { "type": "integer", "minimum": 0, "default": 0 },
         "requireAttackCompletion": { "type": "boolean", "default": false },

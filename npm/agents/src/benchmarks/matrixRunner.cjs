@@ -76,16 +76,16 @@ function agentModes(options = {}) {
         agentModel: options.opencodeModel || 'opencode/big-pickle'
       },
       {
-        id: makeAgentModeId('codex', options.codexModel || 'gpt-5.3-codex-spark'),
+        id: makeAgentModeId('codex', options.codexModel),
         agentMode: 'browser',
         agentProvider: 'codex',
-        agentModel: options.codexModel || 'gpt-5.3-codex-spark'
+        agentModel: options.codexModel || null
       }
     ];
   }
   const provider = options.agentProvider || 'opencode';
   const model = options.agentModel || (provider === 'codex'
-    ? options.codexModel || 'gpt-5.3-codex-spark'
+    ? options.codexModel || null
     : options.opencodeModel || 'opencode/big-pickle');
   return [{
     id: options.agentModeId || makeAgentModeId(provider, model),
@@ -878,6 +878,7 @@ function summarizeFindingQualityGate(gate = null) {
 
 function summarizePtkLifecycle(result = {}) {
   const ptk = result.coverage && result.coverage.ptk || null;
+  const planningDrain = result.coverage?.agentPtkSignals?.planningDrain;
   const lifecycle = ptk && ptk.lifecycle || {};
   const engineSummary = summarizePtkEngineStates(lifecycle);
   const inconsistencies = Array.isArray(lifecycle.inconsistencies) ? lifecycle.inconsistencies.slice() : [];
@@ -918,6 +919,7 @@ function summarizePtkLifecycle(result = {}) {
     engineIncomplete: Boolean(engineSummary.engineIncomplete || lifecycle.drain && lifecycle.drain.classification === 'engine_incomplete'),
     exportFailureReason,
     scanStopped: Boolean(lifecycle.scanStopped),
+    ...(planningDrain ? { planningDrain } : {}),
     drain: lifecycle.drain || null,
     attackCompletion: lifecycle.attackCompletion || null,
     attackCancelled: attackCancelledCount(lifecycle.attackCompletion)

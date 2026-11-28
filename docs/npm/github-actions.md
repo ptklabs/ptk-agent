@@ -72,12 +72,29 @@ The Action's
 [README](https://github.com/ptklabs/ptk-action#readme) is the source of truth
 for supported runners, inputs, authentication, outputs, and complete examples.
 
+## Authentication
+
+Use the [authentication guide](authenticated-scans.md#cli-and-github-action-setup-by-authentication-type)
+for a complete workflow and configuration matrix covering form login, multiple
+stages, frames/popups, security questions, TOTP and login macros.
+
+- Pass credentials using step environment variables backed by GitHub secrets.
+- Pass scenarios, verification files and profiles through `extra-args`, one
+  argument per line; paths must remain inside the workspace.
+- For login followed by exploration, use `--auth-macro-file` and
+  `--auth-verification-file`. For an exclusive recorded journey, use `--macro-file`.
+- Generate sensitive profiles from secrets, exclude them from artifact uploads,
+  and delete them in an `if: always()` cleanup step.
+- Set `pentestkit-version` explicitly for reproducible runs. Never expose secrets
+  to workflows executing untrusted pull-request code.
+
 ## Direct CLI workflow
 
 Use the CLI directly when you need to control package installation and browser
 setup yourself:
 
 ```bash
+npm install -D pentestkit
 npx playwright install chromium --with-deps
 xvfb-run --auto-servernum npx ptk-scan http://127.0.0.1:3000 \
   --engines DAST,IAST,SAST,SCA \

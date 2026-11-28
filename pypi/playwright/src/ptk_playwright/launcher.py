@@ -17,6 +17,14 @@ class LaunchError(Exception):
     """Failed to launch browser."""
 
 
+def _chromium_selector_description(config: PTKPlaywrightConfig, channel: str, default_executable: str) -> str:
+    if config.executable_path:
+        return f"executable:{Path(config.executable_path).expanduser().resolve()}"
+    if channel:
+        return f"playwright-channel:{channel}"
+    return f"playwright-default:{default_executable}"
+
+
 def launch_persistent_context(
     config: PTKPlaywrightConfig,
     profile_dir: str,
@@ -100,7 +108,10 @@ def _launch_chromium(
         print(f"[PTK Debug] browser: {config.browser}")
         print(f"[PTK Debug] channel: {channel}")
         print(f"[PTK Debug] user_data_dir: {launch_options['user_data_dir']}")
-        print(f"[PTK Debug] executable: {config.executable_path or pw.chromium.executable_path}")
+        print(
+            "[PTK Debug] browser selector: "
+            + _chromium_selector_description(config, channel, pw.chromium.executable_path)
+        )
         print(f"[PTK Debug] launch args: {args}")
 
         context = pw.chromium.launch_persistent_context(**launch_options)

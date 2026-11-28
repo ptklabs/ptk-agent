@@ -1,0 +1,529 @@
+{
+  "schema": "ptk-flow/v1",
+  "metadata": {
+    "name": "Juice Shop login only",
+    "description": "Derived from existing smoke recording; authentication handoff fixture, not a replacement for the smoke journey."
+  },
+  "startUrl": "http://localhost:3001/",
+  "variables": [
+    {
+      "name": "USERNAME",
+      "secret": true
+    },
+    {
+      "name": "PASSWORD",
+      "secret": true
+    }
+  ],
+  "steps": [
+    {
+      "id": "step-0001",
+      "type": "navigate",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 1,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Navigate",
+        "index": 0
+      },
+      "url": "http://localhost:3001/"
+    },
+    {
+      "id": "step-0002",
+      "type": "delay",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 512,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Delay",
+        "index": 1
+      }
+    },
+    {
+      "id": "step-0003",
+      "type": "click",
+      "enabled": true,
+      "optional": true,
+      "durationMs": 30,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "css",
+          "value": "[aria-label=\"Close Welcome Banner\"]"
+        },
+        {
+          "type": "css",
+          "value": "button[aria-label=\"Close Welcome Banner\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > div:nth-of-type(4) > div:nth-of-type(3) > div > mat-dialog-container > div > div > app-welcome-banner > div:nth-of-type(2) > button:nth-of-type(2)"
+        },
+        {
+          "type": "xpath",
+          "value": "//button[@aria-label=\"Close Welcome Banner\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/div[3]/div[2]/div/mat-dialog-container/div/div/app-welcome-banner/div[1]/button[1]"
+        }
+      ],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Click",
+        "index": 2
+      }
+    },
+    {
+      "id": "step-0004",
+      "type": "click",
+      "enabled": true,
+      "optional": true,
+      "durationMs": 41,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "css",
+          "value": "[aria-label=\"dismiss cookie message\"]"
+        },
+        {
+          "type": "css",
+          "value": "a[aria-label=\"dismiss cookie message\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > div > div > a"
+        },
+        {
+          "type": "xpath",
+          "value": "//a[@aria-label=\"dismiss cookie message\"]"
+        },
+        {
+          "type": "linkText",
+          "value": "Me want it!"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/div/div/a"
+        }
+      ],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Click",
+        "index": 3
+      }
+    },
+    {
+      "id": "step-0005",
+      "type": "click",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 5055,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "id",
+          "value": "navbarAccount"
+        },
+        {
+          "type": "css",
+          "value": "[aria-label=\"Show/hide account menu\"]"
+        },
+        {
+          "type": "css",
+          "value": "button[aria-label=\"Show/hide account menu\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > app-root > mat-sidenav-container > mat-sidenav-content > app-navbar > mat-toolbar > mat-toolbar-row > button:nth-of-type(3)"
+        },
+        {
+          "type": "xpath",
+          "value": "//button[@aria-label=\"Show/hide account menu\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[2]"
+        }
+      ],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Click",
+        "index": 4
+      }
+    },
+    {
+      "id": "step-0006",
+      "type": "click",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 139,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "id",
+          "value": "navbarLoginButton"
+        },
+        {
+          "type": "css",
+          "value": "button[aria-label=\"Go to login page\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > div:nth-of-type(4) > div:nth-of-type(2) > div > div > div > button"
+        },
+        {
+          "type": "xpath",
+          "value": "//button[@aria-label=\"Go to login page\"]"
+        },
+        {
+          "type": "css",
+          "value": "[aria-label=\"Go to login page\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/div[3]/div[1]/div/div/div/button"
+        }
+      ],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Click",
+        "index": 5
+      }
+    },
+    {
+      "id": "step-0007",
+      "type": "click",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 19,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "id",
+          "value": "email"
+        },
+        {
+          "type": "css",
+          "value": "[aria-label=\"Text field for the login email\"]"
+        },
+        {
+          "type": "name",
+          "value": "email"
+        },
+        {
+          "type": "css",
+          "value": "input[aria-label=\"Text field for the login email\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "//input[@aria-label=\"Text field for the login email\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > app-root > mat-sidenav-container > mat-sidenav-content > app-login > div > mat-card > div > div > mat-form-field > div > div > div:nth-of-type(2) > input"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/app-root/mat-sidenav-container/mat-sidenav-content/app-login/div/mat-card/div/div/mat-form-field/div/div/div[1]/input"
+        }
+      ],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Click",
+        "index": 6
+      }
+    },
+    {
+      "id": "step-0008",
+      "type": "fill",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 31,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "id",
+          "value": "email"
+        },
+        {
+          "type": "css",
+          "value": "[aria-label=\"Text field for the login email\"]"
+        },
+        {
+          "type": "name",
+          "value": "email"
+        },
+        {
+          "type": "css",
+          "value": "input[aria-label=\"Text field for the login email\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "//input[@aria-label=\"Text field for the login email\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > app-root > mat-sidenav-container > mat-sidenav-content > app-login > div > mat-card > div > div > mat-form-field > div > div > div:nth-of-type(2) > input"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/app-root/mat-sidenav-container/mat-sidenav-content/app-login/div/mat-card/div/div/mat-form-field/div/div/div[1]/input"
+        }
+      ],
+      "data": {
+        "kind": "secret",
+        "name": "USERNAME"
+      },
+      "source": {
+        "format": "recording",
+        "command": "SetValue",
+        "index": 7
+      }
+    },
+    {
+      "id": "step-0009",
+      "type": "click",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 12,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "id",
+          "value": "password"
+        },
+        {
+          "type": "css",
+          "value": "[aria-label=\"Text field for the login password\"]"
+        },
+        {
+          "type": "name",
+          "value": "password"
+        },
+        {
+          "type": "css",
+          "value": "input[aria-label=\"Text field for the login password\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > app-root > mat-sidenav-container > mat-sidenav-content > app-login > div > mat-card > div > div > mat-form-field:nth-of-type(2) > div > div > div:nth-of-type(2) > input"
+        },
+        {
+          "type": "xpath",
+          "value": "//input[@aria-label=\"Text field for the login password\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/app-root/mat-sidenav-container/mat-sidenav-content/app-login/div/mat-card/div/div/mat-form-field[1]/div/div/div[1]/input"
+        }
+      ],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Click",
+        "index": 8
+      }
+    },
+    {
+      "id": "step-0010",
+      "type": "fill",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 30,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "id",
+          "value": "password"
+        },
+        {
+          "type": "css",
+          "value": "[aria-label=\"Text field for the login password\"]"
+        },
+        {
+          "type": "name",
+          "value": "password"
+        },
+        {
+          "type": "css",
+          "value": "input[aria-label=\"Text field for the login password\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > app-root > mat-sidenav-container > mat-sidenav-content > app-login > div > mat-card > div > div > mat-form-field:nth-of-type(2) > div > div > div:nth-of-type(2) > input"
+        },
+        {
+          "type": "xpath",
+          "value": "//input[@aria-label=\"Text field for the login password\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/app-root/mat-sidenav-container/mat-sidenav-content/app-login/div/mat-card/div/div/mat-form-field[1]/div/div/div[1]/input"
+        }
+      ],
+      "data": {
+        "kind": "secret",
+        "name": "PASSWORD"
+      },
+      "source": {
+        "format": "recording",
+        "command": "SetValue",
+        "index": 9
+      }
+    },
+    {
+      "id": "step-0011",
+      "type": "click",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 242,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "id",
+          "value": "loginButton"
+        },
+        {
+          "type": "css",
+          "value": "[aria-label=\"Login\"]"
+        },
+        {
+          "type": "css",
+          "value": "button[aria-label=\"Login\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > app-root > mat-sidenav-container > mat-sidenav-content > app-login > div > mat-card > div > div > button"
+        },
+        {
+          "type": "xpath",
+          "value": "//button[@aria-label=\"Login\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/app-root/mat-sidenav-container/mat-sidenav-content/app-login/div/mat-card/div/div/button"
+        }
+      ],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Click",
+        "index": 10
+      }
+    },
+    {
+      "id": "step-0012",
+      "type": "click",
+      "enabled": true,
+      "optional": false,
+      "durationMs": 5040,
+      "timeoutMs": 0,
+      "window": {
+        "index": 0,
+        "handle": ""
+      },
+      "frameChain": [],
+      "locators": [
+        {
+          "type": "id",
+          "value": "navbarAccount"
+        },
+        {
+          "type": "css",
+          "value": "[aria-label=\"Show/hide account menu\"]"
+        },
+        {
+          "type": "css",
+          "value": "button[aria-label=\"Show/hide account menu\"]"
+        },
+        {
+          "type": "css",
+          "value": "body > app-root > mat-sidenav-container > mat-sidenav-content > app-navbar > mat-toolbar > mat-toolbar-row > button:nth-of-type(3)"
+        },
+        {
+          "type": "xpath",
+          "value": "//button[@aria-label=\"Show/hide account menu\"]"
+        },
+        {
+          "type": "xpath",
+          "value": "/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[2]"
+        }
+      ],
+      "data": null,
+      "source": {
+        "format": "recording",
+        "command": "Click",
+        "index": 11
+      }
+    }
+  ]
+}

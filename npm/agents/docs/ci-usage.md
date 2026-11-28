@@ -49,3 +49,21 @@ Finding comparisons are valid only when lifecycle evidence confirms both the PTK
 A cloud provider cannot reach an internal or localhost target unless its tunnel or local-testing feature is active. Validate target reachability before interpreting crawl or engine results.
 
 See the public [GitHub Actions guide](../../../docs/npm/github-actions.md), [SARIF guide](../../../docs/npm/sarif.md), and [troubleshooting guide](../../../docs/npm/troubleshooting.md).
+# Macro step timing
+
+Macro timeouts are maximum whole-step deadlines, not mandatory waits. For a
+step without an explicit timeout, Agent budgets 5 seconds for the action
+(30 seconds for navigation/navigation waits), plus its recorded post-action
+pause. The total remains capped at 60 seconds. Steps with an explicit timeout
+keep that whole-step limit. Standalone delay steps retain their existing
+duration-plus-margin budget. Recorded pauses are not removed when an element
+becomes visible; action readiness and post-action application state differ.
+
+Macro replay also waits for observed same-origin GET/POST/PUT/PATCH/DELETE
+XHR/fetch requests in the selected page/frame before advancing. This uses the
+existing step deadline; it is not a global network-idle wait. Other
+pages/frames, cross-origin traffic and requests already in flight before
+tracking began are excluded. Failed requests release the wait but do not prove
+the application accepted the operation. Same-frame background polling or mutations can
+consume the deadline, and future timer-driven work or application-specific
+success conditions still need explicit recorded waits/assertions.

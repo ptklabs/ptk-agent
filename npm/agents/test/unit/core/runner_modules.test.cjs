@@ -100,6 +100,60 @@ test('runner reports journey precedence before orchestration can launch a browse
   assert.deepEqual(order, ['notice', 'orchestrator']);
 });
 
+test('runner treats a required agent failure as an unsuccessful run', async () => {
+  const result = await runPtkAgent({
+    url: 'http://app.test',
+    writeArtifacts: false,
+    inlineConfig: {
+      ptk: { enabled: false },
+      agent: {
+        enabled: true,
+        mode: 'browser',
+        provider: 'codex',
+        requireSuccess: true
+      }
+    },
+    orchestrator: {
+      orchestrate: async () => ({
+        status: 'completed',
+        coverage: { routes: [], endpoints: [], actions: [], forms: [] },
+        agent: { status: 'provider_failed' }
+      })
+    },
+    throwOnError: false
+  });
+
+  assert.equal(result.status, 'agent_failed');
+  assert.equal(result.ok, false);
+});
+
+test('runner keeps an optional agent failure non-fatal', async () => {
+  const result = await runPtkAgent({
+    url: 'http://app.test',
+    writeArtifacts: false,
+    inlineConfig: {
+      ptk: { enabled: false },
+      agent: {
+        enabled: true,
+        mode: 'browser',
+        provider: 'codex',
+        requireSuccess: false
+      }
+    },
+    orchestrator: {
+      orchestrate: async () => ({
+        status: 'completed',
+        coverage: { routes: [], endpoints: [], actions: [], forms: [] },
+        agent: { status: 'provider_failed' }
+      })
+    },
+    throwOnError: false
+  });
+
+  assert.equal(result.status, 'completed');
+  assert.equal(result.ok, true);
+});
+
 test('runner fails clearly when Pro modules are requested without download support', async () => {
   const outputDir = tmpDir('ptk-agent-runner-pro-fail-');
   const result = await runPtkAgent({

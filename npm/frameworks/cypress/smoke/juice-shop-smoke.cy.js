@@ -42,6 +42,12 @@ let engineGate = null;
 let stopArtifact = null;
 let sessionStats = null;
 let sessionStartArtifact = null;
+let frameworkFailed = false;
+
+// Keep the aggregate verdict when a later lifecycle test succeeds.
+Cypress.on("test:after:run", (test) => {
+  if (test.state === "failed") frameworkFailed = true;
+});
 
 function requiredEngines() {
   return String(Cypress.env("PTK_ENGINES") || DEFAULT_ENGINES)
@@ -248,6 +254,10 @@ function writeJsonArtifact(fileName, payload) {
 }
 
 function writeFrameworkRunArtifact(status, failureReason) {
+  if (status === "passed" && frameworkFailed) {
+    status = "failed";
+    failureReason = failureReason || "A Cypress test or hook failed";
+  }
   return writeJsonArtifact("framework-run.json", {
     framework: "cypress",
     browser: String(Cypress.browser && Cypress.browser.name ? Cypress.browser.name : Cypress.env("PTK_BROWSER") || "unknown"),
@@ -265,277 +275,118 @@ function writeFrameworkRunArtifact(status, failureReason) {
   });
 }
 
-function dismissOverlays() {
-  cy.get("body").then(($body) => {
-    const selectors = [
-      ".cdk-overlay-backdrop.cdk-overlay-backdrop-showing",
-      "button[aria-label='Close Welcome Banner']",
-      "a.cc-dismiss",
-      "button[aria-label='Close Dialog']",
-    ];
-
-    selectors.forEach((selector) => {
-      const found = $body.find(selector);
-      if (found.length > 0) {
-        cy.wrap(found[0]).click({ force: true });
-      }
+// The caller must first complete an independent UI-only, server-verified empty-basket preflight.
+function dismissOverlays(initial = false) {
+  const welcome = "button[aria-label='Close Welcome Banner']";
+  if (initial) {
+    // Fresh profiles render this asynchronously. Do not permanently skip it from a one-shot snapshot.
+    cy.get(welcome, { timeout: 15000 }).should("be.visible").click();
+    cy.get(welcome).should("not.exist");
+  } else {
+    cy.get("body").then(($body) => {
+      if ($body.find(welcome).filter(":visible").length) cy.get(welcome).filter(":visible").first().click();
     });
-  });
-}
-
-function clickIfPresent(selector) {
+  }
   cy.get("body").then(($body) => {
-    const found = $body.find(selector);
-    if (found.length > 0) {
-      cy.wrap(found[0]).click({ force: true });
-    }
-  });
-}
-
-function firstVisibleSelector($body, selectors) {
-  return selectors.find((candidate) => {
-    return $body.find(candidate).filter(":visible").length > 0;
+    if ($body.find("a.cc-dismiss").filter(":visible").length) cy.get("a.cc-dismiss").filter(":visible").first().click();
   });
 }
 
 function clickRequired(selectors, label) {
-  cy.get("body").then(($body) => {
-    const selector = firstVisibleSelector($body, selectors);
-    if (!selector) {
-      throw new Error("Could not locate " + label + ". Tried: " + selectors.join(", "));
-    }
-    cy.get(selector).filter(":visible").first().click({ force: true });
-  });
+  return cy.get(selectors.join(", "), { timeout: 15000 }).filter(":visible").first()
+    .should("be.visible").click();
 }
 
 function typeRequired(selectors, value, label) {
-  cy.get("body").then(($body) => {
-    const selector = firstVisibleSelector($body, selectors);
-    if (!selector) {
-      throw new Error("Could not locate " + label + ". Tried: " + selectors.join(", "));
-    }
-    cy.get(selector).filter(":visible").first().click({ force: true }).clear({ force: true }).type(value, { force: true });
-  });
+  return cy.get(selectors.join(", "), { timeout: 15000 }).filter(":visible").first()
+    .should("be.visible").click().clear().type(value, { log: false });
 }
 
 function typeIntoSearch(text) {
-  clickIfPresent(".mat-search_icon-search");
-  clickIfPresent("#searchQuery");
+  clickRequired(["button[aria-label='Search']", ".mat-search_icon-search"], "search control");
+  typeRequired(["#searchQuery input", "app-mat-search-bar input", "input[aria-label='Search']", "input[type='search']"],
+    text + "{enter}", "search input");
+  cy.location("hash", { timeout: 15000 }).should("include", "/search");
+}
 
-  cy.get("body").then(($body) => {
-    const candidates = [
-      "#searchQuery input",
-      "app-mat-search-bar input",
-      "input[id^='mat-input-']",
-      "input[placeholder*='Search']",
-      "input[aria-label='Search']",
-      "input[type='search']",
-    ];
+function isApplicationRequest(request) {
+  return request.resourceType === "xhr"
+    && new URL(request.url).origin === new URL(Cypress.config("baseUrl")).origin;
+}
 
-    const selector =
-      candidates.find((candidate) => $body.find(candidate).filter(":visible").length > 0) ||
-      candidates.find((candidate) => $body.find(candidate).length > 0);
-
-    if (!selector) {
-      throw new Error("Could not locate a search input");
-    }
-
-    const $matches = $body.find(selector);
-    const target = $matches.filter(":visible")[0] || $matches[0];
-    if (!target) {
-      throw new Error("Could not select a search input element");
-    }
-
-    cy.wrap(target)
-      .click({ force: true })
-      .clear({ force: true })
-      .type(text + "{enter}", { force: true });
+function observeApplicationRequest(method, pathname, alias) {
+  cy.intercept({ method, pathname }, (request) => {
+    // Angular's XHR only: PTK's fetch attacks are not journey evidence.
+    if (isApplicationRequest(request)) request.alias = alias;
   });
 }
 
-function ensureSmokeUser() {
-  if (!LOGIN_EMAIL || !LOGIN_PASSWORD || LOGIN_EMAIL === "YOUR_USERNAME" || LOGIN_PASSWORD === "YOUR_PASSWORD") {
-    throw new Error("PTK_LOGIN_EMAIL/PTK_LOGIN_PASSWORD are required for the Cypress Juice Shop smoke test");
-  }
-
-  const question = {
-    id: 2,
-    question: "Mother's maiden name?",
-  };
-
-  return cy.request({
-    method: "POST",
-    url: "/api/Users/",
-    failOnStatusCode: false,
-    body: {
-      email: LOGIN_EMAIL,
-      password: LOGIN_PASSWORD,
-      passwordRepeat: LOGIN_PASSWORD,
-      securityQuestion: question,
-      securityAnswer: "ptk",
-    },
-  }).then((response) => {
-    const status = Number(response && response.status);
-    if ([200, 201, 400, 409].includes(status)) {
-      return cy.log("Smoke user fixture status: " + status).then(() => response);
-    }
-    throw new Error("Could not prepare Juice Shop smoke user. Status: " + status);
+function waitForApplicationResponse(alias) {
+  return cy.wait("@" + alias, { timeout: 15000 }).then((interception) => {
+    const status = Number(interception.response && interception.response.statusCode) || 0;
+    expect(status, alias + " status").to.be.within(200, 399);
+    return { method: interception.request.method, status };
   });
-}
-
-function waitForLoginSuccess(timeoutMs = 15000) {
-  const startedAt = Date.now();
-  const profileSelectors = [
-    "[aria-label='Go to user profile']",
-    "a[aria-label='Go to user profile']",
-    "button[aria-label='Go to user profile']",
-    "#navbarUser",
-    "button[id='navbarUser']",
-    ".mat-mdc-menu-panel #navbarUser",
-    ".mat-menu-panel #navbarUser",
-  ];
-
-  function check() {
-    return cy.window({ log: false }).then((win) => {
-      try {
-        if (win.localStorage.getItem("token")) return true;
-      } catch (_) {
-        // Continue with route and UI evidence.
-      }
-      return null;
-    }).then((storageAuthenticated) => {
-      if (storageAuthenticated) return true;
-    return cy.url({ log: false }).then((url) => {
-      if (!String(url).toLowerCase().includes("login")) {
-        return true;
-      }
-
-      clickIfPresent("#navbarAccount");
-      clickIfPresent("button[aria-label='Show/hide account menu']");
-
-      return cy.get("body", { log: false }).then(($body) => {
-        const found = firstVisibleSelector($body, profileSelectors);
-        if (found) {
-          return true;
-        }
-        if (Date.now() - startedAt >= timeoutMs) {
-          return false;
-        }
-        return cy.wait(500, { log: false }).then(check);
-      });
-    });
-    });
-  }
-
-  return cy.then(check);
-}
-
-function navigateSpaHash(hash, expectedRoute) {
-  cy.window({ log: false }).then((win) => {
-    win.location.hash = hash;
-  });
-  cy.location("hash", { timeout: 15000 }).should("include", expectedRoute);
 }
 
 function runLoginFlow() {
-  cy.log("Opening login page");
-  navigateSpaHash("#/login", "login");
-  cy.intercept("POST", "**/rest/user/login", (request) => {
-    let email = request.body && request.body.email;
-    if (!email && typeof request.body === "string") {
-      try {
-        email = JSON.parse(request.body).email;
-      } catch (_) {
-        email = null;
-      }
-    }
-    if (String(email || "") === LOGIN_EMAIL) request.alias = "ptkUserLogin";
-  });
-  cy.url({ timeout: 15000 }).should("include", "login");
-
-  cy.log("Filling login form");
-  typeRequired(
-    [
-      "#email",
-      "input#emailControl",
-      "input[formcontrolname='email']",
-      "input[type='email']",
-    ],
-    LOGIN_EMAIL,
-    "email input"
-  );
-
-  typeRequired(
-    [
-      "#password",
-      "input#passwordControl",
-      "input[formcontrolname='password']",
-      "input[type='password']",
-    ],
-    LOGIN_PASSWORD,
-    "password input"
-  );
-
-  clickRequired(
-    [
-      "#loginButton",
-      "button#loginButton",
-      "button[type='submit']",
-      "button:contains('Log in')",
-    ],
-    "login submit button"
-  );
-
-  cy.wait("@ptkUserLogin", { timeout: 15000 }).then((interception) => {
-    const status = Number(interception && interception.response && interception.response.statusCode) || 0;
-    if (status < 200 || status >= 300) {
-      throw new Error("Juice Shop login request failed with status " + status);
-    }
-  });
-
-  waitForLoginSuccess(15000).then((loggedIn) => {
-    if (!loggedIn) {
-      throw new Error(
-        "Login did not complete. Verify PTK_LOGIN_EMAIL/PTK_LOGIN_PASSWORD or the Juice Shop fixture user setup."
-      );
-    }
+  observeApplicationRequest("POST", "/rest/user/login", "ptkUserLogin");
+  clickRequired(["#navbarAccount"], "account menu");
+  clickRequired(["#navbarLoginButton"], "login menu item");
+  cy.location("hash", { timeout: 15000 }).should("include", "/login");
+  typeRequired(["#email", "input#emailControl"], LOGIN_EMAIL, "email input");
+  typeRequired(["#password", "input#passwordControl"], LOGIN_PASSWORD, "password input");
+  clickRequired(["#loginButton"], "login submit button");
+  waitForApplicationResponse("ptkUserLogin");
+  cy.window({ log: false, timeout: 15000 }).should((win) => {
+    expect(Boolean(win.localStorage.getItem("token")), "authenticated state").to.equal(true);
+    expect(win.location.hash).not.to.include("/login");
   });
 }
 
 function openProfilePage() {
-  navigateSpaHash("#/profile", "profile");
-}
-
-function exerciseJwtCookieSurface() {
-  cy.window({ log: false }).then((win) => {
-    const root = String(Cypress.config("baseUrl") || "").replace(/\/$/, "");
-    const request = (url, options = {}) => {
-      const controller = new win.AbortController();
-      const timer = win.setTimeout(() => controller.abort(), 2500);
-      return win.fetch(url, {
-        credentials: "include",
-        signal: controller.signal,
-        ...options,
-      }).catch((error) => ({ error: error.message })).finally(() => win.clearTimeout(timer));
-    };
-    return request(root + "/rest/user/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: "ptk-smoke-invalid@example.invalid", password: "invalid" }),
-    }).then((unlockResponse) => Promise.all([
-        request(root + "/rest/user/whoami"),
-        request(root + "/profile"),
-        request(root + "/rest/products/search?q=ptk-cypress-" + Date.now()),
-        request(root + "/api/Products?limit=5"),
-      ]).then((responses) => [unlockResponse, ...responses]))
-      .then((responses) => responses.map((response) => response.status || 0));
-  }).then((statuses) => {
-    return cy.log("JWT cookie surface exercised: " + statuses.join(", ")).then(() => statuses);
-  });
+  clickRequired(["#navbarAccount"], "account menu");
+  clickRequired(["button[aria-label='Go to user profile']"], "profile control");
+  cy.location("pathname", { timeout: 15000 }).should("equal", "/profile");
 }
 
 function goHome() {
-  navigateSpaHash("#/", "#/");
+  clickRequired(["button[aria-label='Back to homepage']", "#navbarLogo", "a[href='./#/']", "a[href='/#/']"], "home control");
+  dismissOverlays();
+  cy.get("button[aria-label='Add to Basket']", { timeout: 15000 }).should("have.length.at.least", 2);
+}
+
+function addProductsToBasket() {
+  const evidence = [];
+  observeApplicationRequest("POST", "/api/BasketItems/", "ptkBasketPost");
+  observeApplicationRequest("GET", /\/api\/BasketItems\/[^/]+$/, "ptkBasketGet");
+  observeApplicationRequest("PUT", /\/api\/BasketItems\/[^/]+$/, "ptkBasketPut");
+  cy.get("button[aria-label='Add to Basket']").eq(0).click();
+  waitForApplicationResponse("ptkBasketPost").then((item) => evidence.push(item));
+  cy.get("button[aria-label='Add to Basket']").eq(0).click();
+  waitForApplicationResponse("ptkBasketGet").then((item) => evidence.push(item));
+  waitForApplicationResponse("ptkBasketPut").then((item) => evidence.push(item));
+  cy.get("button[aria-label='Add to Basket']").eq(1).click();
+  waitForApplicationResponse("ptkBasketPost").then((item) => evidence.push(item));
+  cy.then(() => writeJsonArtifact("journey-basket-traffic.json", { responses: evidence }));
+}
+
+function assertBasketRows(expected) {
+  cy.get("app-purchase-basket mat-row", { timeout: 15000 }).filter(":visible").should(($rows) => {
+    expect($rows.length, "visible basket rows").to.equal(expected);
+    const signatures = [...$rows].map((row) => String(row.innerText || "").replace(/\s+/g, " ").trim());
+    expect(signatures.every(Boolean), "nonempty rows").to.equal(true);
+    expect(new Set(signatures).size, "distinct rows").to.equal(expected);
+  });
+}
+
+function visitBasketAndRemoveOne() {
+  cy.get("button[aria-label='Show the shopping cart']", { timeout: 15000 }).scrollIntoView();
+  clickRequired(["button[aria-label='Show the shopping cart']"], "basket control");
+  assertBasketRows(2);
+  clickRequired(["app-purchase-basket mat-row button[aria-label='Remove from Basket']",
+    "app-purchase-basket mat-row .cdk-column-remove button"], "basket remove control");
+  assertBasketRows(1);
 }
 
 describe("Juice Shop Security Scan", () => {
@@ -543,22 +394,13 @@ describe("Juice Shop Security Scan", () => {
     frameworkStartedAt = new Date().toISOString();
     writeFrameworkRunArtifact("started");
 
-    // Align with Playwright example: start from a clean site state.
-    cy.visit("/");
+    if (!LOGIN_EMAIL || !LOGIN_PASSWORD || LOGIN_EMAIL === "YOUR_USERNAME" || LOGIN_PASSWORD === "YOUR_PASSWORD") {
+      throw new Error("Prepared PTK_LOGIN_EMAIL/PTK_LOGIN_PASSWORD are required");
+    }
+    // Fresh measured context; the independent no-PTK basket preflight is caller-owned.
     cy.clearCookies();
     cy.clearLocalStorage();
-    cy.window({ log: false }).then((win) => {
-      try {
-        win.sessionStorage.clear();
-      } catch (_) {
-        // Ignore storage access issues.
-      }
-    });
-
-    cy.visit("/");
     cy.viewport(1433, 990);
-    ensureSmokeUser();
-    runLoginFlow();
     cy.ptkWaitReady(30000);
     cy.ptkStartSession({
       project: Cypress.env("PTK_PROJECT") || "juice-shop",
@@ -572,14 +414,16 @@ describe("Juice Shop Security Scan", () => {
       };
       return null;
     });
+    cy.visit("/");
   });
 
   it("runs the unified SDK workflow", () => {
-    dismissOverlays();
-
+    dismissOverlays(true);
+    runLoginFlow();
     openProfilePage();
-    exerciseJwtCookieSurface();
     goHome();
+    addProductsToBasket();
+    visitBasketAndRemoveOne();
     typeIntoSearch(SEARCH_TERM);
     cy.url({ timeout: 15000 }).should("include", "search");
   });

@@ -284,6 +284,13 @@ async function launchBrowser(config) {
     viewport: { width: 1433, height: 990 },
     args: launchArgs(config.extensionPath)
   };
+  // Test-only containment, not product scan-scope enforcement.
+  if (env('PTK_TEST_PROXY_URL')) {
+    const proxy = new URL(env('PTK_TEST_PROXY_URL'));
+    if (proxy.protocol !== 'http:' || proxy.hostname !== '127.0.0.1') throw new Error('Test proxy must be loopback HTTP');
+    // Chromium's proxy switch accepts an authority, not URL.href's trailing path.
+    launchOptions.args.push(`--proxy-server=${proxy.origin}`, '--proxy-bypass-list=<-loopback>');
+  }
   const channel = channelFor(config.browser);
   if (channel) launchOptions.channel = channel;
   if (config.executablePath) launchOptions.executablePath = config.executablePath;
@@ -314,7 +321,7 @@ async function clickRequired(page, selectors, label) {
       const locator = page.locator(selector).first();
       try {
         await locator.waitFor({ state: 'visible', timeout: 5000 });
-        await locator.click({ timeout: 5000, force: true });
+        await locator.click({ timeout: 5000 });
         return;
       } catch (_) {
         // Try the next selector.
@@ -331,7 +338,7 @@ async function typeRequired(page, selectors, value, label) {
     const locator = page.locator(selector).first();
     try {
       await locator.waitFor({ state: 'visible', timeout: 5000 });
-      await locator.click({ timeout: 5000, force: true });
+      await locator.click({ timeout: 5000 });
       await locator.fill(String(value), { timeout: 5000 });
       return;
     } catch (_) {
@@ -364,26 +371,6 @@ async function dismissOverlays(page) {
   ]);
 }
 
-async function ensureSmokeUser(page, config) {
-  requireSmokeCredentials(config);
-  const response = await page.request.post(`${config.baseUrl}/api/Users/`, {
-    data: {
-      email: config.loginEmail,
-      password: config.loginPassword,
-      passwordRepeat: config.loginPassword,
-      securityQuestion: {
-        id: 2,
-        question: "Mother's maiden name?"
-      },
-      securityAnswer: 'ptk'
-    }
-  }).catch((error) => ({ status: () => 0, error }));
-  const status = typeof response.status === 'function' ? response.status() : 0;
-  if (![200, 201, 400, 409].includes(status)) {
-    throw new Error(`Could not prepare Juice Shop smoke user. Status: ${status}`);
-  }
-  console.log(`Smoke user fixture status: ${status}`);
-}
 
 async function clearSiteState(page, config) {
   await page.goto(`${config.baseUrl}/`, { waitUntil: 'domcontentloaded' });
@@ -395,32 +382,26 @@ async function clearSiteState(page, config) {
 }
 
 async function waitForLoginSuccess(page, timeoutMs = 15000) {
-  const deadline = Date.now() + timeoutMs;
-  const profileSelectors = [
-    "[aria-label='Go to user profile']",
-    "a[aria-label='Go to user profile']",
-    "button[aria-label='Go to user profile']",
-    '#navbarUser',
-    "button[id='navbarUser']"
-  ];
-  while (Date.now() < deadline) {
-    const url = page.url();
-    if (!url.toLowerCase().includes('login')) return true;
-    await clickIfPresent(page, [
-      '#navbarAccount',
-      "button[aria-label='Show/hide account menu']",
-      "button[aria-label*='Account']"
-    ]);
-    for (const selector of profileSelectors) {
-      if (await page.locator(selector).count().catch(() => 0)) return true;
-    }
-    await page.waitForTimeout(500);
-  }
-  return false;
+  // Observe the outcome of the one UI submission; do not open/close menus
+  // while login is pending or treat an unrelated navigation as authentication.
+  return page.waitForFunction(() => !location.hash.includes('/login')
+    && Boolean(localStorage.getItem('token')), null, { timeout: timeoutMs })
+    .then(() => true, () => false);
 }
 
 async function runLoginFlow(page, config) {
-  await page.goto(`${config.baseUrl}/#/login`, { waitUntil: 'domcontentloaded' });
+  const loginResponses = [];
+  const observeLogin = response => {
+    const url = new URL(response.url());
+    if (url.origin === new URL(config.baseUrl).origin && url.pathname === '/rest/user/login') {
+      loginResponses.push({ method: response.request().method(), status: response.status() });
+    }
+  };
+  page.on('response', observeLogin);
+  try {
+  await clickRequired(page, ['#navbarAccount'], 'account menu');
+  await clickRequired(page, ['#navbarLoginButton'], 'login menu item');
+  await page.waitForURL(/#\/login/, { timeout: 15000 });
   await dismissOverlays(page);
   await typeRequired(page, [
     '#email',
@@ -440,107 +421,104 @@ async function runLoginFlow(page, config) {
     "button[type='submit']",
     "button:has-text('Log in')"
   ], 'login submit button');
-  await page.keyboard.press('Enter').catch(() => {});
   if (!await waitForLoginSuccess(page, 15000)) {
+    // Read-only failure evidence, not alternate login/navigation or credentials.
+    writeJsonArtifact('journey-login-diagnostic.json', {
+      loginResponses,
+      page: await page.evaluate(() => ({
+        route: location.pathname + location.hash,
+        authenticated: Boolean(localStorage.getItem('token')),
+        emailValid: document.querySelector('#email')?.validity?.valid,
+        passwordValid: document.querySelector('#password')?.validity?.valid,
+        submitDisabled: document.querySelector('#loginButton')?.disabled,
+        formError: document.querySelector('#login-form .error')?.textContent?.trim() || null
+      }))
+    });
     throw new Error('Login did not complete. Verify PTK_LOGIN_EMAIL/PTK_LOGIN_PASSWORD or the Juice Shop fixture user setup.');
+  }
+  } finally {
+    page.off('response', observeLogin);
   }
 }
 
-async function exerciseJwtCookieSurface(page, config) {
-  const statuses = await page.evaluate(async (root) => {
-    const results = await Promise.allSettled([
-      fetch(`${root}/rest/user/whoami`, { credentials: 'include' }),
-      fetch(`${root}/profile`, { credentials: 'include' })
-    ]);
-    return results.map((result) => result.status === 'fulfilled' ? result.value.status : 0);
-  }, config.baseUrl).catch(() => []);
-  console.log(`JWT cookie surface exercised: ${statuses.join(', ')}`);
-}
 
 async function goHome(page, config) {
-  await page.goto(`${config.baseUrl}/#/`, { waitUntil: 'domcontentloaded' });
+  await clickRequired(page, ['button[aria-label="Back to homepage"]', "a[href='./#/']", "a[href='/#/']", '#navbarLogo'], 'home control');
   await dismissOverlays(page);
   await page.waitForSelector('.mat-grid-tile, button[aria-label="Add to Basket"]', { timeout: 15000 }).catch(() => {});
 }
 
-async function clearBasket(page, config) {
-  await page.goto(`${config.baseUrl}/#/basket`, { waitUntil: 'domcontentloaded' });
-  for (let index = 0; index < 40; index += 1) {
-    const removed = await page.evaluate(() => {
-      const selectors = [
-        'app-purchase-basket svg[data-icon="trash-alt"]',
-        'app-purchase-basket i.fa-trash-alt',
-        'app-purchase-basket .cdk-column-remove button',
-        'app-purchase-basket mat-cell.cdk-column-remove button',
-        'app-purchase-basket button[aria-label="Remove from Basket"]'
-      ];
-      for (const selector of selectors) {
-        const element = document.querySelector(selector);
-        if (!element) continue;
-        const button = selector.includes('trash-alt') ? element.closest('button') : element;
-        if (button) {
-          button.click();
-          return true;
-        }
-      }
-      return false;
-    }).catch(() => false);
-    if (!removed) break;
-    await page.waitForTimeout(300);
+
+async function addProductsToBasket(page) {
+  await page.waitForSelector("button[aria-label='Add to Basket']", { timeout: 15000 });
+  const buttons = page.locator("button[aria-label='Add to Basket']");
+  if (await buttons.count() < 2) throw new Error('The visible journey requires two distinct products.');
+  const observed = [];
+  const observeBasketResponse = response => {
+    const pathname = new URL(response.url()).pathname;
+    if (response.status() < 200 || response.status() >= 400) return;
+    const method = response.request().method();
+    if ((method === 'POST' && /^\/api\/BasketItems\/?$/.test(pathname))
+        || ((method === 'GET' || method === 'PUT') && /^\/api\/BasketItems\/[^/]+$/.test(pathname))) {
+      observed.push({ method, pathname });
+    }
+  };
+  page.on('response', observeBasketResponse);
+  const successfulBasketResponse = (method, pattern) => page.waitForResponse(response => {
+    const pathname = new URL(response.url()).pathname;
+    return response.request().method() === method && pattern.test(pathname)
+      && response.status() >= 200 && response.status() < 400;
+  }, { timeout: 15000 });
+  try {
+    await Promise.all([
+      successfulBasketResponse('POST', /^\/api\/BasketItems\/?$/),
+      buttons.nth(0).click({ timeout: 10000, force: true })
+    ]);
+    await Promise.all([
+      successfulBasketResponse('PUT', /^\/api\/BasketItems\/[^/]+$/),
+      buttons.nth(0).click({ timeout: 10000, force: true })
+    ]);
+    await Promise.all([
+      successfulBasketResponse('POST', /^\/api\/BasketItems\/?$/),
+      buttons.nth(1).click({ timeout: 10000, force: true })
+    ]);
+    if (!observed.some(item => item.method === 'GET')) {
+      await successfulBasketResponse('GET', /^\/api\/BasketItems\/[^/]+$/);
+    }
+    const counts = Object.fromEntries(['POST', 'GET', 'PUT'].map(method => [
+      method, observed.filter(item => item.method === method).length
+    ]));
+    if (counts.POST < 2 || counts.GET < 1 || counts.PUT < 1) {
+      throw new Error(`The visible A → A → B journey did not produce the required basket traffic: ${JSON.stringify(counts)}`);
+    }
+  } finally {
+    page.off('response', observeBasketResponse);
   }
-  await goHome(page, config);
 }
 
-async function addProductsToBasket(page, count) {
-  await page.waitForSelector("button[aria-label='Add to Basket']", { timeout: 15000 });
-  for (let index = 0; index < count; index += 1) {
-    const buttons = page.locator("button[aria-label='Add to Basket']");
-    await buttons.nth(index).click({ timeout: 10000, force: true });
-    await page.waitForTimeout(300);
+async function assertBasketRows(page, expected) {
+  await page.waitForFunction(count => document.querySelectorAll('app-purchase-basket mat-row').length === count,
+    expected, { timeout: 15000 });
+  const signatures = await page.locator('app-purchase-basket mat-row:visible').evaluateAll(rows => rows.map(row =>
+    String(row.innerText || '').replace(/\s+/g, ' ').trim()));
+  if (signatures.length !== expected || signatures.some(signature => !signature)
+      || new Set(signatures).size !== expected) {
+    throw new Error(`Expected ${expected} distinct visible basket rows; observed ${signatures.length}`);
   }
 }
 
 async function removeOneItemFromBasket(page, config) {
-  await page.goto(`${config.baseUrl}/#/basket`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('app-purchase-basket mat-row, app-purchase-basket mat-table', { timeout: 15000 }).catch(() => {});
-  for (let index = 0; index < 30; index += 1) {
-    const clicked = await page.evaluate(() => {
-      const selectors = [
-        'app-purchase-basket svg[data-icon="trash-alt"]',
-        'app-purchase-basket i.fa-trash-alt',
-        'app-purchase-basket .cdk-column-remove button',
-        'app-purchase-basket mat-cell.cdk-column-remove button',
-        'app-purchase-basket mat-row mat-cell:nth-of-type(5) button',
-        'app-purchase-basket button[aria-label="Remove from Basket"]'
-      ];
-      for (const selector of selectors) {
-        const element = document.querySelector(selector);
-        if (!element) continue;
-        const button = selector.includes('trash-alt') ? element.closest('button') : element;
-        if (button) {
-          button.click();
-          return true;
-        }
-      }
-      const firstRow = document.querySelector('app-purchase-basket mat-row');
-      if (firstRow) {
-        const rowButtons = firstRow.querySelectorAll('button');
-        const button = rowButtons[rowButtons.length - 1];
-        if (button) {
-          button.click();
-          return true;
-        }
-      }
-      return false;
-    }).catch(() => false);
-    if (clicked) return;
-    await page.waitForTimeout(500);
-  }
-  throw new Error('Could not locate remove item button in basket');
+  await clickRequired(page, ['button[aria-label="Show the shopping cart"]'], 'basket control');
+  await assertBasketRows(page, 2);
+  await clickRequired(page, [
+    'app-purchase-basket mat-row:visible button[aria-label="Remove from Basket"]',
+    'app-purchase-basket mat-row:visible .cdk-column-remove button',
+    'app-purchase-basket mat-row:visible mat-cell.cdk-column-remove button'
+  ], 'basket remove control');
+  await assertBasketRows(page, 1);
 }
 
 async function searchFor(page, config) {
-  await goHome(page, config);
   await clickRequired(page, [
     "button[aria-label='Search']",
     "mat-icon:has-text('search')",
@@ -560,16 +538,14 @@ async function searchFor(page, config) {
 }
 
 async function runUserFlow(page, config) {
-  await clearSiteState(page, config);
-  await ensureSmokeUser(page, config);
-  await goHome(page, config);
+  requireSmokeCredentials(config);
+  await dismissOverlays(page);
   await runLoginFlow(page, config);
-  await page.goto(`${config.baseUrl}/#/profile`, { waitUntil: 'domcontentloaded' });
+  await clickRequired(page, ['#navbarAccount'], 'account menu');
+  await clickRequired(page, ['button[aria-label="Go to user profile"]', 'a[aria-label="Go to user profile"]'], 'profile control');
   await page.waitForURL(/profile/i, { timeout: 15000 }).catch(() => {});
-  await exerciseJwtCookieSurface(page, config);
   await goHome(page, config);
-  await clearBasket(page, config);
-  await addProductsToBasket(page, 2);
+  await addProductsToBasket(page);
   await removeOneItemFromBasket(page, config);
   await searchFor(page, config);
 }
@@ -670,6 +646,24 @@ async function main() {
       stopResponse: stopResult
     });
     writeJsonArtifact('session_stats.json', stopResult.stats || (stopResult.summary && stopResult.summary.stats) || {});
+    // The compact findings API omits source/sink/DOM/request evidence. Capture
+    // the owned native exports for the all-finding baseline and consumer gates.
+    const packageRoot = env('PTK_RELEASE_TEST_MODE') === 'package' && env('PTK_PACKAGE_ROOT')
+      ? env('PTK_PACKAGE_ROOT') : path.resolve(new URL('../../../', import.meta.url).pathname);
+    const { exportPtkEvidence } = runtimeRequire(path.join(packageRoot, 'agents/src/browser/ptkBridge.cjs'));
+    const native = await exportPtkEvidence(page, {
+      sessionId: startResult.sessionId,
+      preferredSource: 'PTK_AUTOMATION', exportSource: 'PTK_AUTOMATION',
+      includeFindings: false, includeStatus: false, timeoutMs: 60000
+    });
+    if (!native.exportRetrievalResolved) throw new Error(`Native export failed: ${native.reason}`);
+    const scans = Object.fromEntries((native.evidence?.export?.scans || []).map(scan => [scan.engine, scan.content]));
+    for (const engine of config.engines) {
+      if (!scans[engine]?.scanId || !Array.isArray(scans[engine]?.findings)) {
+        throw new Error(`Native export unavailable for ${engine}`);
+      }
+    }
+    writeJsonArtifact('native-downloads.json', scans);
     logFindingGate(finalFindingGate);
 
     let gateError = null;

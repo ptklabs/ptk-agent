@@ -38,6 +38,9 @@ const STRING_FLAGS = Object.freeze([
   'scenario',
   'macro-file',
   'macro-format',
+  'auth-macro-file',
+  'auth-macro-format',
+  'auth-verification-file',
   'crawl-pages',
   'crawl-depth',
   'route-hints-file',
@@ -50,6 +53,7 @@ const STRING_FLAGS = Object.freeze([
   'max-observation-ms',
   'ptk-drain-mode',
   'ptk-drain-timeout-ms',
+  'ptk-export-timeout-ms',
   'output-dir',
   'ptk-extension-dir',
   'browser',
@@ -115,6 +119,9 @@ function help(cliName = 'ptk-scan') {
     '  --engine, --engines <list>      Comma-separated DAST, IAST, SAST, SCA.',
     '  --scenario <path>               Scenario JSON/markdown path.',
     '  --macro-file <path>             Replay only this PTK Flow, XML, Zest, Selenium IDE, or Chrome Recorder journey while scans run.',
+    '  --auth-macro-file <path>        Replay login while scans run, verify, then continue scenario/crawl/Agent.',
+    '  --auth-macro-format <format>    Login recording format (default: auto).',
+    '  --auth-verification-file <path> Required DOM/HTTP authentication verification JSON.',
     '  --macro-format <id>              Macro format override; automatic detection is the default.',
     '                                    Macro refs: ${PTK_SECRET:NAME} -> PTK_MACRO_SECRET_NAME; ${NAME} -> PTK_MACRO_VAR_NAME.',
     '  --scenario-continue-on-failure  Continue crawl after scenario setup failure.',
@@ -139,6 +146,7 @@ function help(cliName = 'ptk-scan') {
     '  --require-ptk-findings-export   Mark run invalid when findings export is missing.',
     '  --ptk-drain-mode <mode>         off, brief, until-idle, or until-complete.',
     '  --ptk-drain-timeout-ms <ms>     Explicit PTK drain timeout.',
+    '  --ptk-export-timeout-ms <ms>    Native export timeout; default 0 waits without a time limit.',
     '  --wait-for-ptk-complete         Alias for --ptk-drain-mode until-complete with a bounded default timeout.',
     '  --require-ptk-attack-completion Fail when PTK planned tasks are incomplete or cancelled.',
     '  --defer-analysis                Skip immediate post-stop analysis; import/recompute later in PTK.',
@@ -315,6 +323,9 @@ function mapPtkScanArgs(argv = [], env = process.env) {
   mapFlag('--scenario', 'scenario', options.scenario, 'scenario.file');
   mapFlag('--macro-file', 'macroFile', options['macro-file'], 'scenario.file');
   mapFlag('--macro-format', 'macroFormat', options['macro-format'], 'scenario.format');
+  mapFlag('--auth-macro-file', 'authMacroFile', options['auth-macro-file'], 'authentication.macroFile');
+  mapFlag('--auth-macro-format', 'authMacroFormat', options['auth-macro-format'], 'authentication.format');
+  mapFlag('--auth-verification-file', 'authVerificationFile', options['auth-verification-file'], 'authentication.verificationFile');
   if (options['macro-file']) cliOverrides.push('scenario.inputType');
   mapFlag('--scenario-continue-on-failure', 'scenarioContinueOnFailure', options['scenario-continue-on-failure'], 'scenario.continueOnFailure');
   mapFlag('--username', 'username', options.username, 'profile.username');
@@ -373,6 +384,7 @@ function mapPtkScanArgs(argv = [], env = process.env) {
   mapFlag('--require-ptk-findings-export', 'requirePtkFindingsExport', options['require-ptk-findings-export'], 'ptk.requireFindingsExport');
   mapFlag('--ptk-drain-mode', 'ptkDrainMode', options['ptk-drain-mode'], 'ptk.drainMode');
   mapFlag('--ptk-drain-timeout-ms', 'ptkDrainTimeoutMs', options['ptk-drain-timeout-ms'], 'ptk.drainTimeoutMs');
+  mapFlag('--ptk-export-timeout-ms', 'ptkExportTimeoutMs', options['ptk-export-timeout-ms'], 'ptk.exportTimeoutMs');
   mapFlag('--wait-for-ptk-complete', 'waitForPtkComplete', options['wait-for-ptk-complete'], 'ptk.drainMode');
   mapFlag('--require-ptk-attack-completion', 'requirePtkAttackCompletion', options['require-ptk-attack-completion'], 'ptk.requireAttackCompletion');
   if (options['immediate-analysis'] && options['defer-analysis']) {

@@ -21,15 +21,23 @@ const page = context.pages()[0] || await context.newPage();
 
 try {
   await page.goto(targetUrl);
-  await withPtkScan(page, {
+  const result = await withPtkScan(page, {
     project: "juice-shop-playwright-example",
     engines: ["DAST", "IAST", "SAST"],
-    resultsDir: "./ptk-results"
+    resultsDir: "./ptk-results",
+    stop: { wait: true }
   }, async ({ page }) => {
-    await page.getByRole("button", { name: /search/i }).click().catch(() => page.locator(".mat-search_icon-search").click());
+    const searchButton = page.locator("button[aria-label='Search'], .mat-search_icon-search").first();
+    await searchButton.waitFor({ state: "visible" });
+    for (const selector of ["button[aria-label='Close Welcome Banner']", "a.cc-dismiss"]) {
+      const dismiss = page.locator(selector).first();
+      if (await dismiss.isVisible()) await dismiss.click();
+    }
+    await searchButton.click();
     await page.locator("input#searchQuery, input[type='search'], input[aria-label='Search'], #searchQuery input").first().fill("test");
     await page.keyboard.press("Enter");
   });
+  console.log(`PTK report: ${path.resolve(result.resultsDir, "report.json")}`);
 } finally {
   await context.close();
 }

@@ -77,6 +77,8 @@ await withPtkScan(page, {
 
 ## Stop-Time Analysis
 
+With `stop.wait: true`, the SDK confirms completion for the same PTK session before collecting after-Stop results. `stop.stopTimeoutMs` bounds the Stop request and its confirmation together. It defaults to 180,000 ms. If confirmation times out, the SDK reports `PTK_STOP_UNCONFIRMED` and retains the session ID for follow-up.
+
 Use `stop.immediateAnalysis: false` when the automation should stop/export quickly and recompute analysis later in PTK:
 
 ```js

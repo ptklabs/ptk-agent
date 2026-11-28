@@ -164,9 +164,12 @@ PTK Agent does not require or configure a fixed `moz-extension://` UUID.
 Run the packaged Juice Shop example from an installed project:
 
 ```bash
+PTK_CHROME_BINARY=/path/to/chrome-for-testing \
 JUICE_SHOP_URL=http://127.0.0.1:3001 \
 node node_modules/pentestkit/frameworks/selenium/examples/juice-shop-selenium.cjs
 ```
+
+`PTK_CHROME_BINARY` is optional but makes the browser choice repeatable; without it WebDriver uses its default Chrome. The example waits for PTK Stop and writes `ptk-results/report.json` and `ptk-results/findings.json` in the current project directory.
 
 ## Troubleshooting
 

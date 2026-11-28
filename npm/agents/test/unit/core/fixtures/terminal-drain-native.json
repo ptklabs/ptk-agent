@@ -1,0 +1,80 @@
+{
+  "provenance": {
+    "kind": "Two separately retained native observations, NOT a joint failed snapshot",
+    "successfulEnvelopeFile": "release/diagnostics/release-candidate-finish-20261012/remaining-issues-20261013/full-vendor-successor-20261013/auto-consumer-stage/npm-installed-tests/npm-explicit-opencode/juice-shop-scenario-opencode-opencode-big-pickle/ptk-lifecycle.json",
+    "successfulEnvelopeSha256": "1a36a6d82e9872364834aa783608ff34ecbd4a8690f5b4f5733361d56d9b55c2",
+    "errorTupleFile": "release/diagnostics/release-candidate-finish-20261012/remaining-issues-20261013/full-vendor-successor-20261013/npm-explicit-codex-sast-slow-drain-20261013.json",
+    "errorTupleSha256": "5148468b0d3534e31eff528d18be522254e64ac6593aab1f1ff520c131d5a368",
+    "privacy": "Only existing status/queue/progress types retained. Session ID replaced; no URLs/IDs/bodies/findings/credentials.",
+    "engines": [
+      "DAST",
+      "IAST",
+      "SAST"
+    ]
+  },
+  "native": {
+    "ok": true,
+    "status": {
+      "sessionId": "retained-owner",
+      "status": "running",
+      "engines": {
+        "DAST": {
+          "status": "idle",
+          "phase": "idle",
+          "idle": true,
+          "isRunning": true,
+          "activeTasks": 0,
+          "taskQueue": 0,
+          "requestQueue": 0,
+          "pendingPlans": 0,
+          "planning": 0,
+          "pendingCaptures": 0,
+          "pendingAutomationSeeds": 0,
+          "remaining": 0,
+          "progress": {
+            "remaining": 0,
+            "done": 4894,
+            "total": 5220
+          }
+        },
+        "IAST": {
+          "status": "running",
+          "idle": true,
+          "isRunning": true,
+          "pendingFindingReports": 0,
+          "flushedPendingFindingReports": 1,
+          "progress": {
+            "done": 108,
+            "total": null
+          }
+        },
+        "SAST": {
+          "status": "running",
+          "phase": "waiting",
+          "idle": true,
+          "isRunning": true,
+          "isAnalysisRunning": false,
+          "collectionState": "waiting_for_page_activity",
+          "analysisState": "complete",
+          "activeCollectionCount": 0,
+          "pendingCollectionCount": 0,
+          "progress": {
+            "remaining": 0,
+            "done": 6,
+            "total": 6
+          }
+        }
+      }
+    }
+  },
+  "errorTuple": {
+    "status": "running",
+    "phase": "waiting",
+    "idle": true,
+    "isAnalysisRunning": false,
+    "collectionState": "collection_failed",
+    "analysisState": "error",
+    "activeCollectionCount": 0,
+    "pendingCollectionCount": 0
+  }
+}

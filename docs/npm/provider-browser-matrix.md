@@ -1,6 +1,10 @@
 # Cloud Provider Support Matrix
 
 This matrix describes the provider and framework combinations supported by the current `pentestkit` package.
+It describes implemented integration paths, not a guarantee that every provider
+account, extension upload or individual session will complete a scan. A connected
+browser is not sufficient: confirm PTK bridge readiness, participation by each
+requested engine, terminal export and provider-session cleanup.
 
 Status meanings:
 

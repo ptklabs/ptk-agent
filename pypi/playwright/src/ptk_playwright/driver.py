@@ -357,6 +357,7 @@ class PTKPlaywrightDriver:
         self,
         session_id: str = None,
         timeout: int = 10,
+        include_diagnostics: bool = False,
     ) -> dict:
         """
         Get session progress (fast, non-blocking).
@@ -364,6 +365,7 @@ class PTKPlaywrightDriver:
         Args:
             session_id: Optional session ID (defaults to current/last)
             timeout: Timeout in seconds
+            include_diagnostics: Include bounded engine diagnostic telemetry
 
         Returns:
             dict with status, engines, summary, etc.
@@ -371,7 +373,10 @@ class PTKPlaywrightDriver:
         Raises:
             PTKSessionError: If session not found
         """
-        options = {"sessionId": session_id or self._session_id or self._last_session_id}
+        options = {
+            "sessionId": session_id or self._session_id or self._last_session_id,
+            "includeDiagnostics": bool(include_diagnostics),
+        }
         script = """
         (options) => {
             const bridge = window.PTK_AUTOMATION;

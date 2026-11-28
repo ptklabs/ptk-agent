@@ -40,7 +40,7 @@ The framework and provider helpers choose a format automatically. Users should n
 | Chromium | Automatic unpacked loading through the CLI or framework helper. |
 | Microsoft Edge | Automatic unpacked loading through the Chromium integration. |
 | Google Chrome | Use the normal Chromium integration when local policy permits extension loading; otherwise use Edge, Chromium, or a prepared Chrome profile. |
-| Firefox | Use a dedicated profile with the signed PTK Auto XPI installed. |
+| Firefox | For supported framework/provider integrations, use a dedicated profile with the signed PTK Auto XPI installed. Standalone `ptk-scan --browser firefox` does not currently load that XPI. |
 
 Do not reuse a profile that is already open in another browser process. For unattended CI, use a dedicated automation profile rather than a personal browsing profile.
 

@@ -1,0 +1,32 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const test=require('node:test');
+const {createArtifactWriter,writeStandardArtifacts,readJsonArtifact}=require('../../../src/core/artifacts.cjs');
+const {redactSecrets}=require('../../../src/core/config.cjs');
+const {createTelemetryRun}=require('../../../src/core/telemetry.cjs');
+function finding(){return {engine:'IAST',evidence:{iast:{sourceKind:'cookie',sourceKey:'cookie:welcomebanner_status',sourceId:'cookie:welcomebanner_status',primarySource:{kind:'cookie',sourceKind:'cookie',detail:'welcomebanner_status',key:'cookie:welcomebanner_status',value:'cookie=secret-value',raw:'Bearer abcdefghijklmnop'},sourceValuePreview:'token=preview-secret',source:'password=source-secret',samples:[{sourceKind:'cookie',sourceKey:'cookie:welcomebanner_status',source:'cookie=sample-secret'}],sources:[{kind:'cookie',detail:'welcomebanner_status',key:'cookie:welcomebanner_status',value:'token=structured-secret'}]}}};}
+function coverage(f=finding()){return {ptk:{evidence:{export:{scans:[{engine:'IAST',content:{engine:'IAST',findings:[structuredClone(f)]}}]},findings:[structuredClone(f)]}},authorization:'Bearer abcdefghijklmnop',password:'never-expose'};}
+function write(input,standard=false){const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ptk-cookie-identity-test-'));try{const file=standard?writeStandardArtifacts(dir,{config:{},telemetry:createTelemetryRun({runId:'cookie-test'}),coverage:input}).coverage:createArtifactWriter(dir).writeCoverage(input);return readJsonArtifact(file);}finally{fs.rmSync(dir,{recursive:true,force:true});}}
+function nodes(value){return [value.ptk.evidence.export.scans[0].content.findings[0].evidence.iast,value.ptk.evidence.findings[0].evidence.iast];}
+for(const standard of [false,true])test(`coverage writer ${standard?'standard':'direct'} preserves only three validated identity fields in both lists`,()=>{
+ const original=coverage(),actual=write(original,standard),expected=redactSecrets(original);
+ for(const node of nodes(expected)){node.sourceKey='cookie:welcomebanner_status';node.sourceId='cookie:welcomebanner_status';node.samples[0].sourceKey='cookie:welcomebanner_status';}
+ assert.deepEqual(actual,expected);assert.equal(original.ptk.evidence.findings[0].evidence.iast.sourceKey,'cookie:welcomebanner_status');
+});
+test('engine normalization is trim and uppercase, not an engine omission fallback',()=>{const input=coverage();input.ptk.evidence.export.scans[0].engine=' iast ';input.ptk.evidence.export.scans[0].content.engine='iast';for(const f of [input.ptk.evidence.export.scans[0].content.findings[0],input.ptk.evidence.findings[0]])f.engine='iast';for(const node of nodes(write(input)))assert.equal(node.sourceKey,'cookie:welcomebanner_status');});
+for(const [name,mutate]of [
+ ['missing engine',f=>delete f.engine],['wrong engine',f=>f.engine='DAST'],['non-string engine',f=>f.engine=['IAST']],
+ ['wrong source kind',f=>f.evidence.iast.sourceKind='query'],['wrong primary kind',f=>f.evidence.iast.primarySource.kind='query'],
+ ['missing primary source kind',f=>delete f.evidence.iast.primarySource.sourceKind],['missing primary',f=>delete f.evidence.iast.primarySource],
+ ['wrong detail',f=>f.evidence.iast.primarySource.detail='other_name'],['object detail',f=>f.evidence.iast.primarySource.detail={name:'welcomebanner_status'}],
+ ['empty name',f=>f.evidence.iast.primarySource.detail=''],['long name',f=>f.evidence.iast.primarySource.detail='x'.repeat(129)],
+ ['assignment name',f=>f.evidence.iast.primarySource.detail='token=secret'],['control name',f=>f.evidence.iast.primarySource.detail='cookie\nsecret'],
+ ['credential-like name',f=>f.evidence.iast.primarySource.detail='eyJabcdefghijk.abcdefghijk.abcdefghijk']
+])test(`identity restoration fails closed: ${name}`,()=>{const f=finding();mutate(f);const input=coverage(f);assert.deepEqual(write(input),redactSecrets(input));});
+for(const field of ['engine','content.engine'])test(`export scan contradictory ${field} does not restore export list`,()=>{const input=coverage();if(field==='engine')input.ptk.evidence.export.scans[0].engine='SAST';else input.ptk.evidence.export.scans[0].content.engine='SAST';const output=write(input);assert.equal(nodes(output)[0].sourceKey,'cookie:[REDACTED]');assert.equal(nodes(output)[1].sourceKey,'cookie:welcomebanner_status');});
+test('identifier mismatch and non-cookie sample stay generic-redacted',()=>{const f=finding();f.evidence.iast.sourceId='cookie:other_name';f.evidence.iast.samples.push({sourceKind:'query',sourceKey:'cookie:welcomebanner_status'},{sourceKind:'cookie',sourceKey:'cookie:other_name'});const output=write(coverage(f));for(const node of nodes(output)){assert.equal(node.sourceKey,'cookie:welcomebanner_status');assert.equal(node.sourceId,'cookie:[REDACTED]');assert.equal(node.samples[0].sourceKey,'cookie:welcomebanner_status');assert.equal(node.samples[1].sourceKey,'cookie:[REDACTED]');assert.equal(node.samples[2].sourceKey,'cookie:[REDACTED]');}});
+test('lookalike metadata outside canonical IAST lists gets no exemption',()=>{const input={other:finding(),ptk:{evidence:{findings:[{engine:'DAST',evidence:finding().evidence}]}}};assert.deepEqual(write(input),redactSecrets(input));});
+for(const input of [null,{}, {ptk:{evidence:{findings:'not-a-list',export:{scans:[null,{engine:'IAST',content:null}]}}}}])test('malformed coverage remains generic-redacted without throwing',()=>assert.deepEqual(write(input),redactSecrets(input)));
+test('repeated and circular evidence never restores a non-object redacted target',()=>{const f=finding();const input={ptk:{evidence:{findings:[f,f]}}};input.self=input;const result=write(input);assert.equal(result.self,'[Circular]');assert.equal(result.ptk.evidence.findings[1],'[Circular]');assert.equal(result.ptk.evidence.findings[0].evidence.iast.sourceKey,'cookie:welcomebanner_status');});
+test('Bearer/header/password/JWT values retain existing generic redaction',()=>{const input=coverage();const raw=input.ptk.evidence.findings[0].evidence.iast;raw.headers={authorization:'Bearer abcdefghijklmnop'};raw.password='sensitive';raw.value='eyJabcdefghijk.abcdefghijk.abcdefghijk';const result=write(input),node=result.ptk.evidence.findings[0].evidence.iast;assert.equal(node.headers.authorization,'[REDACTED]');assert.equal(node.password,'[REDACTED]');assert.equal(node.value,'[REDACTED_JWT]');});

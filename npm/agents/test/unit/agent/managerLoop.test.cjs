@@ -641,6 +641,16 @@ test('provider prompt includes bounded evidence summary without raw secret value
   assert.doesNotMatch(prompt, /YOUR_PASSWORD/);
 });
 
+test('provider prompt constrains expectedDelta to validator-supported metrics', () => {
+  const prompt = buildMissionPrompt({
+    missions: [{ id: 'mission:orders', kind: 'auth-surface-traversal', priority: 100, route: '/orders' }]
+  });
+
+  assert.match(prompt, /expectedDelta is required and advisory/);
+  assert.match(prompt, /routes, routeShapes, endpoints, forms, actions, findings/);
+  assert.match(prompt, /Do not use any other expectedDelta keys, including surfaces, authenticatedSurfaces, or controls/);
+});
+
 test('provider prompt is compact and only includes handles relevant to offered missions', () => {
   const handles = [];
   for (let index = 0; index < 60; index += 1) {

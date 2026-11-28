@@ -393,6 +393,11 @@ function prepareCypressExtension(sourceExtensionPath, config, options) {
   const preparedExtensionPath = copyExtensionForCypress(sourceExtensionPath, config, options);
   const devLocal = {
     automationEnabled: true,
+    cypressControllerScope: {
+      version: 1,
+      namespace: "__cypress",
+      origins: allowedOrigins.slice(),
+    },
   };
   fs.writeFileSync(
     path.join(preparedExtensionPath, "dev.local.json"),

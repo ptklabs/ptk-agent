@@ -2,7 +2,7 @@
 
 PTK Agent brings [OWASP Penetration Testing Kit](https://owasp.org/www-project-penetration-testing-kit/) security checks into browser automation, command-line scans, and CI/CD workflows.
 
-The npm package is named [`pentestkit`](https://www.npmjs.com/package/pentestkit). It includes the `ptk-scan` and `ptk-agent` commands, framework integrations, cloud-browser provider helpers, and the PTK Auto browser runtime for Chromium-family browsers and Firefox.
+The npm package is named [`pentestkit`](https://www.npmjs.com/package/pentestkit). It includes the `ptk-scan` and `ptk-agent` commands, framework integrations, cloud-browser provider helpers, and the PTK Auto browser runtime for Chromium-family browsers and Firefox. The standalone scan CLI currently supports Chromium, Chrome and Edge; its Firefox option does not load the packaged XPI. Firefox extension use through supported framework/provider integrations is a separate path.
 
 ## Install
 
@@ -39,7 +39,13 @@ Recorded PTK Flow, XML/Katalon Recorder, Zest, Selenium IDE, and Chrome Recorder
 
 Literal macro values are replayed as written. Explicit references use the PTK Agent environment convention: `${PTK_SECRET:PASSWORD}` reads `PTK_MACRO_SECRET_PASSWORD`, and `${ACCOUNT_ID}` reads `PTK_MACRO_VAR_ACCOUNT_ID`. See the [recorded-macro contract](docs/npm/scenarios.md#recorded-macro-scans) for CI examples and the separate naming used by generated framework code.
 
-To verify extension setup without starting a scan:
+For login followed by exploration, use `--auth-macro-file` with
+`--auth-verification-file`, rather than exclusive `--macro-file`. Engines run
+during login, and verified authentication hands the same session to the
+scenario/crawler and optional Agent. See the [authentication guide](docs/npm/authenticated-scans.md)
+for scenario, profile and macro configuration in the CLI and GitHub Actions.
+
+Verify extension setup without starting a scan:
 
 ```bash
 npx ptk-agent --doctor-extension

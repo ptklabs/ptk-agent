@@ -153,6 +153,7 @@ const DEFAULT_CONFIG = Object.freeze({
     requireFindingsExport: false,
     allowMissing: true,
     exportDrainMs: 30000,
+    exportTimeoutMs: 0,
     drainMode: 'off',
     drainTimeoutMs: 0,
     requireAttackCompletion: false,
@@ -172,7 +173,7 @@ const DEFAULT_CONFIG = Object.freeze({
   }
 });
 
-const TOP_LEVEL_KEYS = Object.freeze(['version', 'target', 'crawler', 'browserProbe', 'scenario', 'agent', 'profile', 'memory', 'engines', 'modules', 'browser', 'ptk', 'artifacts', 'ci']);
+const TOP_LEVEL_KEYS = Object.freeze(['version', 'target', 'crawler', 'browserProbe', 'scenario', 'authentication', 'agent', 'profile', 'memory', 'engines', 'modules', 'browser', 'ptk', 'artifacts', 'ci']);
 const NESTED_KEYS = Object.freeze({
   target: ['baseUrl', 'scope'],
   'target.scope': ['include', 'exclude'],
@@ -191,7 +192,7 @@ const NESTED_KEYS = Object.freeze({
   'modules.portal': ['baseUrl', 'tokenEnv'],
   browser: ['name', 'headless', 'executablePath', 'profileDir', 'firefoxXpi', 'launchTimeoutMs', 'viewport'],
   'browser.viewport': ['width', 'height'],
-  ptk: ['enabled', 'extensionPath', 'autoDetectExtension', 'requireBridge', 'requireFindingsExport', 'allowMissing', 'exportDrainMs', 'drainMode', 'drainTimeoutMs', 'requireAttackCompletion', 'stopWaitForIdle', 'immediateAnalysis'],
+  ptk: ['enabled', 'extensionPath', 'autoDetectExtension', 'requireBridge', 'requireFindingsExport', 'allowMissing', 'exportDrainMs', 'exportTimeoutMs', 'drainMode', 'drainTimeoutMs', 'requireAttackCompletion', 'stopWaitForIdle', 'immediateAnalysis'],
   artifacts: ['outputDir', 'formats'],
   ci: ['failOn', 'noFail'],
   'ci.failOn': ['severity', 'confidence']
@@ -442,6 +443,16 @@ function normalizeInteger(value, label, errors, minimum) {
 function validateConfig(config) {
   const errors = [];
   validateUnknownKeys(config, TOP_LEVEL_KEYS, 'config', errors);
+  if (config.authentication !== undefined) {
+    validateUnknownKeys(config.authentication, ['macroFile', 'format', 'verificationFile'], 'authentication', errors);
+    if (isPlainObject(config.authentication)) {
+      for (const key of ['macroFile', 'verificationFile']) {
+        if (typeof config.authentication[key] !== 'string' || !config.authentication[key].trim()) errors.push(`authentication.${key} is required`);
+      }
+      if (!MACRO_IMPORT_FORMATS.has(config.authentication.format || 'auto')) errors.push('authentication.format is invalid');
+      if (config.scenario?.inputType === 'macro') errors.push('Auth macro and exclusive macro inputs cannot be combined');
+    }
+  }
 
   if (config.version !== CONFIG_VERSION) {
     errors.push(`version must be "${CONFIG_VERSION}"`);
@@ -677,6 +688,7 @@ function validateConfig(config) {
     config.ptk.requireFindingsExport = normalizeBoolean(config.ptk.requireFindingsExport, 'ptk.requireFindingsExport', errors);
     config.ptk.allowMissing = normalizeBoolean(config.ptk.allowMissing, 'ptk.allowMissing', errors);
     config.ptk.exportDrainMs = normalizeInteger(config.ptk.exportDrainMs, 'ptk.exportDrainMs', errors, 0);
+    config.ptk.exportTimeoutMs = normalizeInteger(config.ptk.exportTimeoutMs, 'ptk.exportTimeoutMs', errors, 0);
     if (!['off', 'brief', 'until-idle', 'until-complete'].includes(config.ptk.drainMode)) {
       errors.push('ptk.drainMode must be one of: off, brief, until-idle, until-complete');
     }
@@ -920,6 +932,9 @@ function configOverridesFromCli(args = {}) {
   set(['scenario', 'inputType'], args.macroFile ? 'macro' : args.scenarioInputType);
   set(['scenario', 'format'], args.macroFormat);
   set(['scenario', 'continueOnFailure'], args.scenarioContinueOnFailure);
+  set(['authentication', 'macroFile'], args.authMacroFile);
+  set(['authentication', 'format'], args.authMacroFormat);
+  set(['authentication', 'verificationFile'], args.authVerificationFile);
   set(['agent', 'enabled'], args.agentEnabled !== undefined ? args.agentEnabled : (args.agentMode && args.agentMode !== 'off' ? true : undefined));
   set(['agent', 'mode'], args.agentMode);
   set(['agent', 'provider'], args.agentProvider);
@@ -945,6 +960,7 @@ function configOverridesFromCli(args = {}) {
   set(['browser', 'firefoxXpi'], args.firefoxXpi);
   set(['browser', 'headless'], args.headless);
   set(['browser', 'launchTimeoutMs'], args.browserLaunchTimeoutMs || args.launchTimeoutMs);
+  set(['ptk', 'exportTimeoutMs'], args.ptkExportTimeoutMs);
   set(['ptk', 'extensionPath'], args.ptkExtensionDir || args.ptkExtensionPath || args.extensionPath);
   set(['ptk', 'autoDetectExtension'], args.autoDetectExtension);
   set(['ptk', 'enabled'], args.ptkEnabled);

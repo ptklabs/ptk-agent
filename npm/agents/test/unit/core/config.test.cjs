@@ -42,6 +42,8 @@ test('resolveConfig returns v2 defaults with visible budgets', () => {
   assert.equal(config.browser.headless, true);
   assert.equal(config.browser.viewport.width, 1280);
   assert.equal(config.ptk.drainMode, 'off');
+  assert.equal(config.ptk.exportDrainMs, 30000);
+  assert.equal(config.ptk.exportTimeoutMs, 0);
   assert.equal(config.ptk.drainTimeoutMs, 0);
   assert.equal(config.ptk.requireAttackCompletion, false);
   assert.equal(config.ptk.stopWaitForIdle, false);
@@ -331,12 +333,14 @@ test('resolveConfig supports M14 PTK drain policy and CLI aliases', () => {
   const overrides = configOverridesFromCli({
     ptkDrainMode: 'until-idle',
     ptkDrainTimeoutMs: '1500',
+    ptkExportTimeoutMs: '45000',
     requirePtkAttackCompletion: true
   });
   const config = resolveConfig({ overrides });
 
   assert.equal(config.ptk.drainMode, 'until-idle');
   assert.equal(config.ptk.drainTimeoutMs, 1500);
+  assert.equal(config.ptk.exportTimeoutMs, 45000);
   assert.equal(config.ptk.requireAttackCompletion, true);
 
   const waitAlias = resolveConfig({

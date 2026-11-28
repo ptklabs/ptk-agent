@@ -1,479 +1,385 @@
 {
-  "title": "Juice Shop visible journey",
-  "steps": [
-    {
-      "type": "setViewport",
-      "width": 1530,
-      "height": 1188,
-      "deviceScaleFactor": 1,
-      "isMobile": false,
-      "hasTouch": false,
-      "isLandscape": false
-    },
-    {
-      "type": "navigate",
-      "url": "http://localhost:3001/#/",
-      "assertedEvents": [
+    "title": "Recording 01/10/2026 at 19:07:06",
+    "steps": [
         {
-          "type": "navigation",
-          "url": "http://localhost:3001/#/",
-          "title": "OWASP Juice Shop"
-        }
-      ]
-    },
-    {
-      "type": "click",
-      "ptkOptional": true,
-      "target": "main",
-      "selectors": [
-        [
-          "button[aria-label=\"Close Welcome Banner\"]"
-        ],
-        [
-          "button.close-dialog > span.mdc-button__label > span"
-        ],
-        [
-          "xpath///*[@id=\"mat-mdc-dialog-0\"]/div/div/app-welcome-banner/div[2]/button[2]/span[2]/span"
-        ],
-        [
-          "pierce/button.close-dialog > span.mdc-button__label > span"
-        ],
-        [
-          "text/Dismiss"
-        ]
-      ],
-      "offsetY": 8,
-      "offsetX": 14
-    },
-    {
-      "type": "click",
-      "ptkOptional": true,
-      "target": "main",
-      "selectors": [
-        [
-          "aria/dismiss cookie message"
-        ],
-        [
-          "div.cc-window > div > a"
-        ],
-        [
-          "xpath//html/body/div[1]/div/a"
-        ],
-        [
-          "pierce/div.cc-window > div > a"
-        ],
-        [
-          "text/Me want it!"
-        ]
-      ],
-      "offsetY": 19.6875,
-      "offsetX": 83.515625
-    },
-    {
-      "type": "waitForExpression",
-      "expression": "new Promise(resolve => setTimeout(() => resolve(true), 5000))",
-      "timeout": 6000
-    },
-    {
-      "type": "click",
-      "ptkOptional": true,
-      "target": "main",
-      "selectors": [
-        [
-          "#navbarAccount"
-        ],
-        [
-          "#navbarAccount > span.mdc-button__label > span"
-        ],
-        [
-          "xpath///*[@id=\"navbarAccount\"]/span[2]/span"
-        ],
-        [
-          "pierce/#navbarAccount > span.mdc-button__label > span"
-        ]
-      ],
-      "offsetY": 8,
-      "offsetX": 9.34375
-    },
-    {
-      "type": "click",
-      "ptkOptional": true,
-      "target": "main",
-      "selectors": [
-        [
-          "#navbarLoginButton"
-        ],
-        [
-          "aria/Go to login page"
-        ]
-      ]
-    },
-    {
-      "type": "navigate",
-      "url": "http://localhost:3001/#/login",
-      "assertedEvents": [
+            "type": "setViewport",
+            "width": 1876,
+            "height": 761,
+            "deviceScaleFactor": 1,
+            "isMobile": false,
+            "hasTouch": false,
+            "isLandscape": false
+        },
         {
-          "type": "navigation",
-          "url": "http://localhost:3001/#/login",
-          "title": "OWASP Juice Shop"
-        }
-      ]
-    },
-    {
-      "type": "click",
-      "ptkOptional": true,
-      "target": "main",
-      "selectors": [
-        [
-          "aria/Text field for the login email"
-        ],
-        [
-          "#email"
-        ],
-        [
-          "xpath///*[@id=\"email\"]"
-        ],
-        [
-          "pierce/#email"
-        ]
-      ],
-      "offsetY": 10,
-      "offsetX": 158.25
-    },
-    {
-      "type": "change",
-      "value": "ptk@test.com",
-      "selectors": [
-        [
-          "aria/Text field for the login email"
-        ],
-        [
-          "#email"
-        ],
-        [
-          "xpath///*[@id=\"email\"]"
-        ],
-        [
-          "pierce/#email"
-        ]
-      ],
-      "target": "main"
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "aria/Text field for the login password"
-        ],
-        [
-          "#password"
-        ],
-        [
-          "xpath///*[@id=\"password\"]"
-        ],
-        [
-          "pierce/#password"
-        ]
-      ],
-      "offsetY": 10,
-      "offsetX": 140.25
-    },
-    {
-      "type": "change",
-      "value": "P@ssword",
-      "selectors": [
-        [
-          "aria/Text field for the login password"
-        ],
-        [
-          "#password"
-        ],
-        [
-          "xpath///*[@id=\"password\"]"
-        ],
-        [
-          "pierce/#password"
-        ]
-      ],
-      "target": "main"
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "app-login span.mdc-button__label"
-        ],
-        [
-          "xpath///*[@id=\"loginButton\"]/span[2]"
-        ],
-        [
-          "pierce/app-login span.mdc-button__label"
-        ],
-        [
-          "text/Log in"
-        ]
-      ],
-      "offsetY": 10,
-      "offsetX": 7.84375
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "#navbarAccount"
-        ],
-        [
-          "#navbarAccount > span.mdc-button__label > span"
-        ],
-        [
-          "xpath///*[@id=\"navbarAccount\"]/span[2]/span"
-        ],
-        [
-          "pierce/#navbarAccount > span.mdc-button__label > span"
-        ]
-      ],
-      "offsetY": 8,
-      "offsetX": 10.078125,
-      "ptkOptional": true
-    },
-    {
-      "type": "click",
-      "ptkOptional": true,
-      "target": "main",
-      "selectors": [
-        [
-          "button[aria-label=\"Go to user profile\"]"
-        ],
-        [
-          "button.cdk-focused > span > span"
-        ]
-      ]
-    },
-    {
-      "type": "navigate",
-      "url": "http://localhost:3001/profile",
-      "assertedEvents": [
+            "type": "navigate",
+            "url": "http://localhost:3001/#/",
+            "assertedEvents": [
+                {
+                    "type": "navigation",
+                    "url": "http://localhost:3001/#/",
+                    "title": "OWASP Juice Shop"
+                }
+            ]
+        },
         {
-          "type": "navigation",
-          "url": "http://localhost:3001/profile",
-          "title": "OWASP Juice Shop"
-        }
-      ]
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "a[href=\"/#/\"]"
-        ],
-        [
-          "aria/arrow_back",
-          "aria/[role=\"generic\"]"
-        ],
-        [
-          "i"
-        ],
-        [
-          "xpath//html/body/div/header/div/a[1]/i"
-        ],
-        [
-          "pierce/i"
-        ],
-        [
-          "text/arrow_back"
-        ]
-      ],
-      "offsetY": 12,
-      "offsetX": 752,
-      "assertedEvents": [
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "#navbarAccount > span.mdc-button__label > span"
+                ],
+                [
+                    "xpath///*[@id=\"navbarAccount\"]/span[2]/span"
+                ],
+                [
+                    "pierce/#navbarAccount > span.mdc-button__label > span"
+                ]
+            ],
+            "offsetY": 7,
+            "offsetX": 28.34375
+        },
         {
-          "type": "navigation",
-          "url": "http://localhost:3001/#/",
-          "title": ""
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "div.cdk-overlay-container span > span"
+                ],
+                [
+                    "xpath///*[@id=\"navbarLoginButton\"]/span/span"
+                ],
+                [
+                    "pierce/div.cdk-overlay-container span > span"
+                ]
+            ],
+            "offsetY": 7,
+            "offsetX": 20.34375
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "aria/Text field for the login email"
+                ],
+                [
+                    "#email"
+                ],
+                [
+                    "xpath///*[@id=\"email\"]"
+                ],
+                [
+                    "pierce/#email"
+                ]
+            ],
+            "offsetY": 15,
+            "offsetX": 132.5
+        },
+        {
+            "type": "change",
+            "value": "ptk@test.com",
+            "selectors": [
+                [
+                    "aria/Text field for the login email"
+                ],
+                [
+                    "#email"
+                ],
+                [
+                    "xpath///*[@id=\"email\"]"
+                ],
+                [
+                    "pierce/#email"
+                ]
+            ],
+            "target": "main"
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "aria/Text field for the login password"
+                ],
+                [
+                    "#password"
+                ],
+                [
+                    "xpath///*[@id=\"password\"]"
+                ],
+                [
+                    "pierce/#password"
+                ]
+            ],
+            "offsetY": 10,
+            "offsetX": 79.5
+        },
+        {
+            "type": "change",
+            "value": "P@ssword",
+            "selectors": [
+                [
+                    "aria/Text field for the login password"
+                ],
+                [
+                    "#password"
+                ],
+                [
+                    "xpath///*[@id=\"password\"]"
+                ],
+                [
+                    "pierce/#password"
+                ]
+            ],
+            "target": "main"
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "#loginButton > span.mat-mdc-button-touch-target"
+                ],
+                [
+                    "xpath///*[@id=\"loginButton\"]/span[4]"
+                ],
+                [
+                    "pierce/#loginButton > span.mat-mdc-button-touch-target"
+                ]
+            ],
+            "offsetY": 8,
+            "offsetX": 142.5
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "#navbarAccount > span.mdc-button__label > span"
+                ],
+                [
+                    "xpath///*[@id=\"navbarAccount\"]/span[2]/span"
+                ],
+                [
+                    "pierce/#navbarAccount > span.mdc-button__label > span"
+                ]
+            ],
+            "offsetY": 8,
+            "offsetX": 16.078125
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "button.cdk-focused > span > span"
+                ],
+                [
+                    "xpath///*[@id=\"mat-menu-panel-0\"]/div/button[1]/span/span"
+                ],
+                [
+                    "pierce/button.cdk-focused > span > span"
+                ]
+            ],
+            "offsetY": 1,
+            "offsetX": 27.078125,
+            "assertedEvents": [
+                {
+                    "type": "navigation",
+                    "url": "http://localhost:3001/profile",
+                    "title": ""
+                }
+            ]
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "aria/OWASP Juice Shop",
+                    "aria/[role=\"generic\"]"
+                ],
+                [
+                    "a:nth-of-type(4) > span"
+                ],
+                [
+                    "xpath//html/body/div/header/div/a[4]/span"
+                ],
+                [
+                    "pierce/a:nth-of-type(4) > span"
+                ],
+                [
+                    "text/OWASP Juice Shop"
+                ]
+            ],
+            "offsetY": 7,
+            "offsetX": 66.125,
+            "assertedEvents": [
+                {
+                    "type": "navigation",
+                    "url": "http://localhost:3001/#/",
+                    "title": ""
+                }
+            ]
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "mat-grid-tile:nth-of-type(1) span.mdc-button__label > span"
+                ],
+                [
+                    "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span"
+                ],
+                [
+                    "pierce/mat-grid-tile:nth-of-type(1) span.mdc-button__label > span"
+                ]
+            ],
+            "offsetY": 6.3125,
+            "offsetX": 43.28125
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "mat-grid-tile:nth-of-type(1) span.mdc-button__label > span"
+                ],
+                [
+                    "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span"
+                ],
+                [
+                    "pierce/mat-grid-tile:nth-of-type(1) span.mdc-button__label > span"
+                ]
+            ],
+            "offsetY": 4.3125,
+            "offsetX": 47.28125
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "mat-grid-tile:nth-of-type(2) span.mdc-button__label > span"
+                ],
+                [
+                    "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[2]/div/mat-card/div/div[2]/button/span[2]/span"
+                ],
+                [
+                    "pierce/mat-grid-tile:nth-of-type(2) span.mdc-button__label > span"
+                ]
+            ],
+            "offsetY": 6.3125,
+            "offsetX": 74.59375
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "button:nth-of-type(4) span.hide-lt-md"
+                ],
+                [
+                    "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[4]/span[2]/span[1]"
+                ],
+                [
+                    "pierce/button:nth-of-type(4) span.hide-lt-md"
+                ],
+                [
+                    "text/Your Basket"
+                ]
+            ],
+            "offsetY": 0,
+            "offsetX": 34.734375
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "mat-row:nth-of-type(1) > mat-cell.cdk-column-remove span.mat-mdc-button-touch-target"
+                ],
+                [
+                    "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-basket/mat-card/div/app-purchase-basket/mat-table/mat-row[1]/mat-cell[5]/button/span[3]"
+                ],
+                [
+                    "pierce/mat-row:nth-of-type(1) > mat-cell.cdk-column-remove span.mat-mdc-button-touch-target"
+                ]
+            ],
+            "offsetY": 23.421875,
+            "offsetX": 19.515625
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "mat-icon.mat-search_icon-search"
+                ],
+                [
+                    "xpath///*[@id=\"searchQuery\"]/span/mat-icon[2]"
+                ],
+                [
+                    "pierce/mat-icon.mat-search_icon-search"
+                ],
+                [
+                    "text/search"
+                ]
+            ],
+            "offsetY": 9,
+            "offsetX": 6.078125
+        },
+        {
+            "type": "click",
+            "target": "main",
+            "selectors": [
+                [
+                    "aria/Click to search",
+                    "aria/[role=\"textbox\"]"
+                ],
+                [
+                    "#mat-input-1"
+                ],
+                [
+                    "xpath///*[@id=\"mat-input-1\"]"
+                ],
+                [
+                    "pierce/#mat-input-1"
+                ]
+            ],
+            "offsetY": 13.5,
+            "offsetX": 113.078125
+        },
+        {
+            "type": "change",
+            "value": "test",
+            "selectors": [
+                [
+                    "aria/Click to search",
+                    "aria/[role=\"textbox\"]"
+                ],
+                [
+                    "#mat-input-1"
+                ],
+                [
+                    "xpath///*[@id=\"mat-input-1\"]"
+                ],
+                [
+                    "pierce/#mat-input-1"
+                ]
+            ],
+            "target": "main"
+        },
+        {
+            "type": "keyDown",
+            "target": "main",
+            "key": "Enter"
+        },
+        {
+            "type": "keyUp",
+            "key": "Enter",
+            "target": "main"
         }
-      ]
-    },
-    {
-      "type": "click",
-      "ptkOptional": true,
-      "target": "main",
-      "selectors": [
-        [
-          "button[aria-label=\"Close Welcome Banner\"]"
-        ]
-      ]
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "mat-grid-tile:nth-of-type(1) span.mdc-button__label > span"
-        ],
-        [
-          "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span"
-        ],
-        [
-          "pierce/mat-grid-tile:nth-of-type(1) span.mdc-button__label > span"
-        ]
-      ],
-      "offsetY": 7.015625,
-      "offsetX": 44.71875
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "mat-grid-tile:nth-of-type(2) span.mdc-button__label > span"
-        ],
-        [
-          "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[2]/div/mat-card/div/div[2]/button/span[2]/span"
-        ],
-        [
-          "pierce/mat-grid-tile:nth-of-type(2) span.mdc-button__label > span"
-        ]
-      ],
-      "offsetY": 7.015625,
-      "offsetX": 44.734375
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "button:nth-of-type(4) span.hide-lt-md"
-        ],
-        [
-          "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[4]/span[2]/span[1]"
-        ],
-        [
-          "pierce/button:nth-of-type(4) span.hide-lt-md"
-        ],
-        [
-          "text/Your Basket"
-        ]
-      ],
-      "offsetY": 8,
-      "offsetX": 27.734375
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "svg[data-icon=\"trash-alt\"]"
-        ],
-        [
-          "mat-row:nth-of-type(1) > mat-cell.cdk-column-remove span.mat-mdc-button-touch-target"
-        ],
-        [
-          "xpath//html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-basket/mat-card/div/app-purchase-basket/mat-table/mat-row[1]/mat-cell[5]/button/span[3]"
-        ],
-        [
-          "pierce/mat-row:nth-of-type(1) > mat-cell.cdk-column-remove span.mat-mdc-button-touch-target"
-        ]
-      ],
-      "offsetY": 23.421875,
-      "offsetX": 23.796875
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "button:nth-of-type(2) > span.mdc-button__label span"
-        ],
-        [
-          "xpath///*[@id=\"homeButton\"]/span"
-        ],
-        [
-          "pierce/button:nth-of-type(2) > span.mdc-button__label span"
-        ]
-      ],
-      "offsetY": 10,
-      "offsetX": 83
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "mat-icon.mat-search_icon-search"
-        ],
-        [
-          "xpath///*[@id=\"searchQuery\"]/span/mat-icon[2]"
-        ],
-        [
-          "pierce/mat-icon.mat-search_icon-search"
-        ],
-        [
-          "text/search"
-        ]
-      ],
-      "offsetY": 12,
-      "offsetX": 11.078125
-    },
-    {
-      "type": "click",
-      "target": "main",
-      "selectors": [
-        [
-          "#searchQuery input"
-        ],
-        [
-          "aria/Click to search",
-          "aria/[role=\"textbox\"]"
-        ],
-        [
-          "#mat-input-1"
-        ],
-        [
-          "xpath///*[@id=\"mat-input-1\"]"
-        ],
-        [
-          "pierce/#mat-input-1"
-        ]
-      ],
-      "offsetY": 9.5,
-      "offsetX": 82.078125
-    },
-    {
-      "type": "change",
-      "value": "test",
-      "selectors": [
-        [
-          "#searchQuery input"
-        ],
-        [
-          "aria/Click to search",
-          "aria/[role=\"textbox\"]"
-        ],
-        [
-          "#mat-input-1"
-        ],
-        [
-          "xpath///*[@id=\"mat-input-1\"]"
-        ],
-        [
-          "pierce/#mat-input-1"
-        ]
-      ],
-      "target": "main"
-    },
-    {
-      "type": "keyDown",
-      "target": "main",
-      "key": "Enter"
-    },
-    {
-      "type": "keyUp",
-      "key": "Enter",
-      "target": "main"
-    }
-  ]
+    ]
 }

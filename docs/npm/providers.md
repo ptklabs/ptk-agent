@@ -109,6 +109,12 @@ node node_modules/pentestkit/providers/browserless/examples/puppeteer-juice-shop
 ```
 
 Browserless extension sessions are Chromium-only. Browserless v2 does not provide Selenium/WebDriver, so there is no Browserless Selenium connector.
+If the dashboard rejects the extension ZIP (for example, with HTTP 413), the
+scan cannot use that build through this upload path. Preserve the error and
+check the exact ZIP, account and upload endpoint; the status alone does not
+prove that the ZIP exceeded Browserless's documented size limit. Do not
+silently reuse an older extension name as evidence for a different package
+version.
 
 See [Browserless browser extensions](https://docs.browserless.io/baas/features/browser-extensions).
 

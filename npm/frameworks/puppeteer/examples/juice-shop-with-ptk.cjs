@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
+const path = require('node:path');
 const { launchPtkBrowser, withPtkScan } = require('pentestkit/puppeteer');
 
 async function clickSearch(page) {
@@ -9,6 +10,14 @@ async function clickSearch(page) {
     ".mat-search_icon-search",
     "#searchQuery"
   ];
+  await page.waitForSelector("button[aria-label='Search'], .mat-search_icon-search");
+  for (const selector of ["button[aria-label='Close Welcome Banner']", 'a.cc-dismiss']) {
+    const dismiss = await page.$(selector);
+    if (dismiss) {
+      const visible = await dismiss.isIntersectingViewport();
+      if (visible) await dismiss.click();
+    }
+  }
   for (const selector of selectors) {
     const handle = await page.$(selector);
     if (handle) {
@@ -26,15 +35,17 @@ async function main() {
 
   try {
     await page.goto(targetUrl);
-    await withPtkScan(page, {
+    const result = await withPtkScan(page, {
       project: 'juice-shop-puppeteer-example',
       engines: ['DAST', 'IAST', 'SAST'],
-      resultsDir: './ptk-results'
+      resultsDir: './ptk-results',
+      stop: { wait: true }
     }, async ({ page }) => {
       await clickSearch(page);
       await page.type("input#searchQuery, input[type='search'], input[aria-label='Search'], #searchQuery input", 'test');
       await page.keyboard.press('Enter');
     });
+    console.log(`PTK report: ${path.resolve(result.resultsDir, 'report.json')}`);
   } finally {
     await browser.close();
   }

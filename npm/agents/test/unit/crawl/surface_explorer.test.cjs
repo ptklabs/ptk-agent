@@ -1058,6 +1058,63 @@ test('closeExpandedSurface treats DOM fallback timeout as non-fatal cleanup', as
   assert.ok(Date.now() - startedAt < 100);
 });
 
+test('surface explorer stops clicking when a drawer backdrop survives bounded cleanup', async () => {
+  const model = normalizePageModel({
+    url: 'http://app.test/',
+    title: 'Home',
+    links: [],
+    forms: [],
+    actions: [],
+    probeSnapshot: {
+      routeCandidates: [],
+      newlyDiscoveredControls: [
+        { id: 'first-menu', label: 'First menu', selector: '#first-menu', hasPopup: 'menu' },
+        { id: 'second-menu', label: 'Second menu', selector: '#second-menu', hasPopup: 'menu' }
+      ]
+    }
+  }, { baseUrl: 'http://app.test/' });
+  let blocked = false;
+  const clicked = [];
+  const page = {
+    keyboard: { press: async () => {} },
+    locator(selector) {
+      return {
+        first: () => ({ click: async () => {
+          if (selector.startsWith('#')) {
+            clicked.push(selector);
+            blocked = true;
+          }
+        } })
+      };
+    },
+    async evaluate(fn) {
+      const source = String(fn);
+      if (source.includes('.mat-drawer-backdrop.mat-drawer-shown')) return blocked;
+      if (source.includes('let dismissed = 0')) return { attempted: true, dismissed: 0 };
+      return { dispatchedEscape: true, clickedBackdrop: blocked, blockerCount: Number(blocked) };
+    }
+  };
+
+  const results = await runSurfaceExplorer({
+    page,
+    pageModel: model,
+    frontier: new Frontier({ baseUrl: 'http://app.test/', maxRoutes: 10 }),
+    config: {
+      target: { baseUrl: 'http://app.test/', scope: { include: ['http://app.test/**'], exclude: [] } },
+      crawler: { surfaceExplorer: { enabled: true, maxExpansionsPerRoute: 2, maxNestedExpansions: 0, maxExpansionMs: 100 } },
+      browserProbe: { enabled: false }
+    },
+    observe: async () => ({ events: [], links: [] }),
+    modelExtractor: async () => model
+  });
+
+  assert.deepEqual(clicked, ['#first-menu']);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].ok, true);
+  assert.equal(results[0].warning, 'blocking_backdrop_not_closed');
+  assert.equal(results[0].cleanup.attempted, true);
+});
+
 test('surface explorer bounds a hanging surface click with its own budget', async () => {
   const model = normalizePageModel({
     url: 'http://app.test/about',

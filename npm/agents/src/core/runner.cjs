@@ -273,6 +273,7 @@ function requiredPtkStatus(coverage, config = {}, options = {}) {
 function isSuccessfulStatus(status) {
   return ![
     'failed',
+    'agent_failed',
     'scenario_failed',
     'completed_with_scenario_failure',
     'invalid_no_ptk_bridge',

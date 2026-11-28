@@ -42,6 +42,7 @@
     "requireFindingsExport": true,
     "allowMissing": false,
     "exportDrainMs": 30000,
+    "exportTimeoutMs": 0,
     "drainMode": "until-complete",
     "drainTimeoutMs": 300000,
     "requireAttackCompletion": true,

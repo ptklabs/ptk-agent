@@ -1,5 +1,13 @@
 'use strict';
 
+function isAgentTargetPageClosed(page) {
+  try {
+    return Boolean(page && typeof page.isClosed === 'function' && page.isClosed() === true);
+  } catch (_) {
+    return false;
+  }
+}
+
 const { ARTIFACT_FILENAMES, appendJsonl, createEmptyCoverage, writeJson, writeStandardArtifacts } = require('./artifacts.cjs');
 const path = require('path');
 
@@ -92,6 +100,20 @@ async function orchestrateRun(context = {}) {
   };
 
   if (options.openOnly) return effectiveHandlers.openOnly(context);
+  if (config.authentication?.macroFile) {
+    const authMacro = require('../scenario/authMacro.cjs');
+    const handler = config.agent?.enabled ? effectiveHandlers.agent
+      : config.scenario?.enabled ? effectiveHandlers.scenario : effectiveHandlers.crawl;
+    return authMacro.runAuthMacroJourney(context, handler, {
+      prepare: authMacro.prepareAuthMacro,
+      open: require('../browser/launcher.cjs').openBrowserTarget,
+      start: beginPtkScan,
+      replay: require('../scenario/scenarioWorker.cjs').runScenario,
+      verify: authMacro.runVerification,
+      collect: collectPtkEvidence,
+      sensitiveValues: macroArtifactSensitiveValues
+    });
+  }
   if (isMacroOnlyRun(config)) return effectiveHandlers.scenario(context);
   if (config.agent && config.agent.enabled) return effectiveHandlers.agent(context);
   if (config.scenario && config.scenario.enabled) return effectiveHandlers.scenario(context);
@@ -924,6 +946,11 @@ async function collectPtkEvidence(page, {
   redactValues = []
 } = {}) {
   if (!page || !config.ptk || config.ptk.enabled === false) return null;
+  const authMacroRun = require('../scenario/authMacro.cjs').getAuthMacroRun(config);
+  if (authMacroRun) {
+    authMacroRun.collected = true;
+    redactValues = [...redactValues, ...authMacroRun.redactValues];
+  }
   let stopped = null;
   let drain = null;
   let ptkOperationPage = null;
@@ -950,7 +977,7 @@ async function collectPtkEvidence(page, {
     drain = preDrain !== undefined
       ? preDrain
       : lifecycleStart && lifecycleStart.bridgeDetected
-        ? await drainPtkBeforeStop(page, config, logger, telemetry, lifecycleStart.start && lifecycleStart.start.bridge, ptkSessionId)
+        ? await drainPtkBeforeStop(page, config, logger, telemetry, lifecycleStart.start && lifecycleStart.start.bridge, ptkSessionId, lifecycleStart.engineSelectionRequested)
         : null;
     let evidencePage = preferStatusPage || ptkDrainUsedStatusPage(drain) ? await ensurePtkOperationPage() : page;
     const tagExportAttempt = (result, stage) => {
@@ -1100,8 +1127,7 @@ async function collectPtkEvidence(page, {
         stopOptions: {
           ...sessionOption,
           wait: false,
-          immediateAnalysis: config.ptk.immediateAnalysis,
-          stopTimeoutMs: ptkBridgeStopTimeoutMs(config)
+          immediateAnalysis: config.ptk.immediateAnalysis
         }
       }).catch(error => ({ available: true, stopped: false, reason: error.message }))
       : null;
@@ -1111,8 +1137,7 @@ async function collectPtkEvidence(page, {
         timeoutMs: ptkOperationTimeoutMs(config),
         stopOptions: {
           wait: false,
-          immediateAnalysis: config.ptk.immediateAnalysis,
-          stopTimeoutMs: ptkBridgeStopTimeoutMs(config)
+          immediateAnalysis: config.ptk.immediateAnalysis
         }
       }).catch(error => ({ available: true, stopped: false, reason: error.message }));
     }
@@ -1125,8 +1150,7 @@ async function collectPtkEvidence(page, {
           stopOptions: {
             ...sessionOption,
             wait: false,
-            immediateAnalysis: config.ptk.immediateAnalysis,
-            stopTimeoutMs: ptkBridgeStopTimeoutMs(config)
+            immediateAnalysis: config.ptk.immediateAnalysis
           }
         }).catch(error => ({ available: true, stopped: false, reason: error.message }));
         if (ptkSessionId && ptkExportSessionNotFound(stopped)) {
@@ -1135,19 +1159,34 @@ async function collectPtkEvidence(page, {
             timeoutMs: ptkOperationTimeoutMs(config),
             stopOptions: {
               wait: false,
-              immediateAnalysis: config.ptk.immediateAnalysis,
-              stopTimeoutMs: ptkBridgeStopTimeoutMs(config)
+              immediateAnalysis: config.ptk.immediateAnalysis
             }
           }).catch(error => ({ available: true, stopped: false, reason: error.message }));
         }
       }
     }
     const stopStatus = stopped && stopped.stopped
-      ? await waitForPtkScanStop(evidencePage, config, logger)
+      ? await waitForPtkScanStop(evidencePage, config, logger, sessionOption)
       : null;
-    if ((!exported || exported.exported !== true) && ptkSessionId && evidencePage !== page) evidencePage = page;
-    if (!exported || exported.exported !== true) exported = await exportFromEvidencePage('after-stop');
-    const lifecycle = ptkLifecycleFromResults({ lifecycleStart, stopped, stopStatus, exported, exportAttempts, findings: exported.findings || [], drain });
+    if (!ptkExportIsUsable(exported) && ptkSessionId && evidencePage !== page) evidencePage = page;
+    if (!ptkExportIsUsable(exported)) exported = await exportFromEvidencePage('after-stop');
+    // Export can finish after the earlier stop observer expires. A single
+    // bounded, session-scoped native read reconciles that observation; export
+    // or finding counts alone are not terminal-state evidence.
+    const finalStatus = stopped && stopped.stopped && stopStatus && !stopStatus.completed
+      && stopStatus.reason === 'stop_wait_timeout'
+      && exported && exported.exported === true && exported.collected === true
+      && exported.validity && exported.validity.valid === true && sessionOption.sessionId
+      ? await readPtkStatusWithinDeadline({
+        timeoutMs: ptkOperationTimeoutMs(config),
+        readStatus: () => require('../browser/ptkBridge.cjs').readPtkStatus(evidencePage, {
+          ...(config.ptk || {}),
+          timeoutMs: ptkOperationTimeoutMs(config),
+          statusOptions: sessionOption
+        })
+      })
+      : null;
+    const lifecycle = ptkLifecycleFromResults({ lifecycleStart, stopped, stopStatus, finalStatus, exported, exportAttempts, findings: exported.findings || [], drain });
     if (!exported.available || !exported.collected || !exported.evidence) {
       return {
         available: Boolean(exported.available),
@@ -1307,9 +1346,9 @@ function ptkDrainLowLevelStatusTimeoutMs(config = {}) {
 }
 
 function ptkExportOperationTimeoutMs(config = {}) {
-  const exportMs = ptkExportDrainMs(config);
-  if (exportMs > 0) return Math.max(1000, exportMs);
-  return ptkOperationTimeoutMs(config);
+  const value = Number(config.ptk && config.ptk.exportTimeoutMs);
+  if (Number.isFinite(value) && value >= 0) return value;
+  return 0;
 }
 
 function ptkExportDrainMs(config = {}) {
@@ -1318,12 +1357,6 @@ function ptkExportDrainMs(config = {}) {
   const value = Number(config.ptk && config.ptk.exportDrainMs);
   if (Number.isFinite(value) && value >= 0) return Math.min(value, maxMs);
   return defaultMs;
-}
-
-function ptkBridgeStopTimeoutMs(config = {}) {
-  const drainMs = ptkExportDrainMs(config);
-  if (drainMs <= 0) return 250;
-  return Math.max(250, Math.floor(drainMs / 4));
 }
 
 function ptkExportFailureText(exported = {}) {
@@ -1336,6 +1369,13 @@ function ptkExportFailureText(exported = {}) {
     exported && exported.evidence && exported.evidence.reason,
     exported && exported.evidence && exported.evidence.validity && exported.evidence.validity.reason
   ].filter(Boolean).join(' ').toLowerCase();
+}
+
+function ptkExportIsUsable(exported = null) {
+  if (!exported || exported.exported !== true || exported.collected !== true) return false;
+  if (!exported.validity || exported.validity.valid !== true) return false;
+  if (exported.exportRetrievalResolved === false || exported.evidence && exported.evidence.exportRetrievalResolved === false) return false;
+  return true;
 }
 
 function ptkExportNeedsDrain(exported = {}) {
@@ -1429,7 +1469,7 @@ function ptkDrainPolicy(config = {}) {
   };
 }
 
-async function drainPtkBeforeStop(page, config = {}, logger = null, telemetry = null, bridge = null, ptkSessionId = null) {
+async function drainPtkBeforeStop(page, config = {}, logger = null, telemetry = null, bridge = null, ptkSessionId = null, expectedEngines = []) {
   const policy = ptkDrainPolicy(config);
   const outputDir = config.artifacts && config.artifacts.outputDir;
   const statusOptions = ptkSessionId ? { sessionId: ptkSessionId } : {};
@@ -1469,6 +1509,8 @@ async function drainPtkBeforeStop(page, config = {}, logger = null, telemetry = 
       timeoutMs: policy.timeoutMs,
       intervalMs: policy.intervalMs,
       readTimeoutMs: ptkDrainStatusReadTimeoutMs(config),
+      expectedSessionId: ptkSessionId,
+      expectedEngines,
       onPoll: summary => writePtkDrainSummary(outputDir, summary),
       readStatus: statusReader.readStatus
     });
@@ -1491,7 +1533,7 @@ function shouldUsePtkStatusPageFallback(result = {}, { sessionScoped = false } =
   const reason = String(result.reason || result.error || result.invocation && (result.invocation.reason || result.invocation.error) || '');
   return result && result.ok !== true && (
     result.readTimedOut === true
-      || /timeout|timed out|exceeded .*budget|browser_renderer_hot|target page.*closed|context.*closed|browser.*closed|target closed|execution context|bridge_missing|not_detected|method_missing/i.test(reason)
+      || /timeout|timed out|exceeded .*budget|browser_renderer_hot|target page.*closed|context.*closed|browser.*closed|target closed|execution context|bridge_missing|not_detected|method_missing|ptk_engine_status_unavailable/i.test(reason)
       || (sessionScoped && /automation_disabled/i.test(reason))
   );
 }
@@ -1608,6 +1650,7 @@ function createPtkDrainStatusReader({ page, config = {}, bridge = null, statusOp
     ...(config.ptk || {}),
     bridge: targetPage === page ? bridge : null,
     statusOptions,
+    requireSessionStatus: true,
     timeoutMs: ptkDrainBridgeMethodTimeoutMs(config),
     lowLevelTimeoutMs: ptkDrainLowLevelStatusTimeoutMs(config)
   });
@@ -1805,7 +1848,51 @@ async function readPtkStatusWithinDeadline({ readStatus, timeoutMs = 1000, timeo
   return result;
 }
 
-async function pollPtkDrainStatus({ mode = 'off', timeoutMs = 0, intervalMs = 500, readTimeoutMs = 1000, readStatus, sleepFn = delay, readTimeoutFn = null, now = Date.now, onPoll = null } = {}) {
+function settledSastDrainFailure(status, classification, expectedSessionId, expectedEngines) {
+  const value = unwrapPtkStatus(status);
+  if (!expectedSessionId || !value || value.sessionId !== expectedSessionId) return false;
+  const engines = Object.entries(value.engines || {});
+  if (!Array.isArray(expectedEngines) || !expectedEngines.length
+    || !expectedEngines.some(name => String(name).toUpperCase() === 'SAST')
+    || expectedEngines.some(name => !engines.some(([actual]) => actual.toUpperCase() === String(name).toUpperCase()))) return false;
+  const sast = engines.find(([name]) => name.toUpperCase() === 'SAST');
+  if (!sast || !sast[1]) return false;
+  const sources = engine => [engine, engine.runtime, engine.progress, engine.publisher]
+    .filter(source => source && typeof source === 'object');
+  const native = sources(sast[1]);
+  const statesAre = (field, expected) => {
+    const values = native.map(source => source[field]).filter(value => value !== undefined && value !== null);
+    return values.length > 0 && values.every(value => String(value).toLowerCase() === expected);
+  };
+  const statesOneOf = (field, allowed) => {
+    const values = native.map(source => source[field]).filter(value => value !== undefined && value !== null);
+    return values.length > 0 && values.every(value => allowed.includes(String(value).toLowerCase()));
+  };
+  const zero = value => typeof value === 'number' && Number.isFinite(value) && value === 0;
+  const explicitlyZero = field => {
+    const values = native.map(source => source[field]).filter(value => value !== undefined && value !== null);
+    return values.length > 0 && values.every(zero);
+  };
+  const failedState = statesAre('collectionState', 'collection_failed') && statesAre('analysisState', 'error');
+  const settledSourceGap = native.some(source => typeof source.firstCollectionError === 'string'
+      && source.firstCollectionError.trim())
+    && statesOneOf('collectionState', ['completed', 'waiting_for_page_activity'])
+    && statesOneOf('analysisState', ['complete', 'completed']);
+  if (!(failedState || settledSourceGap)
+    || !explicitlyZero('activeCollectionCount') || !explicitlyZero('pendingCollectionCount')
+    || native.some(source => source.isAnalysisRunning !== undefined && source.isAnalysisRunning !== null
+      && source.isAnalysisRunning !== false)) return false;
+  const queueFields = ['activeTasks', 'taskQueue', 'requestQueue', 'pendingPlans', 'planning',
+    'pendingCaptures', 'pendingAutomationSeeds', 'pendingFindingReports', 'pendingCount', 'remaining', 'activeCollectionCount', 'pendingCollectionCount'];
+  return engines.every(([name, engine]) => {
+    if (!engine || (name.toUpperCase() !== 'SAST' && classification.engines[name]?.complete !== true)) return false;
+    return sources(engine).every(source => (source.isAnalysisRunning === undefined || source.isAnalysisRunning === null
+      || source.isAnalysisRunning === false) && queueFields.every(field => source[field] === undefined
+      || source[field] === null || zero(source[field]) || field === 'planning' && source[field] === false));
+  });
+}
+
+async function pollPtkDrainStatus({ mode = 'off', timeoutMs = 0, intervalMs = 500, readTimeoutMs = 1000, expectedSessionId = null, expectedEngines = [], readStatus, sleepFn = delay, readTimeoutFn = null, now = Date.now, onPoll = null } = {}) {
   if (mode === 'off' || timeoutMs <= 0) {
     return {
       mode,
@@ -1871,6 +1958,23 @@ async function pollPtkDrainStatus({ mode = 'off', timeoutMs = 0, intervalMs = 50
         reason: 'ptk_status_page_closed'
       };
     }
+    // An unsuccessful native observation can settle without becoming success.
+    // Still finalize through the original stop/export path; do not latch this
+    // pre-stop failure into the final scan's acceptance or block model planning.
+    if (latest?.ok === true && settledSastDrainFailure(latest.status !== undefined ? latest.status : latest, classification, expectedSessionId, expectedEngines)) {
+      return {
+        mode,
+        status: 'failed',
+        timedOut: false,
+        timeoutMs,
+        elapsedMs: Math.max(0, now() - startedAtMs),
+        polls,
+        latest,
+        classification,
+        attackCompletion: summarizePtkAttackCompletion(latest && latest.status !== undefined ? latest.status : latest),
+        reason: 'ptk_sast_collection_failed'
+      };
+    }
     const reached = mode === 'until-complete'
       ? classification.complete
       : mode === 'until-idle'
@@ -1907,13 +2011,40 @@ async function pollPtkDrainStatus({ mode = 'off', timeoutMs = 0, intervalMs = 50
   };
 }
 
+function sastNativeSettlement(engineStatus = {}) {
+  if (!engineStatus || typeof engineStatus !== 'object') return null;
+  const sources = [engineStatus, engineStatus.runtime, engineStatus.progress]
+    .filter(value => value && typeof value === 'object');
+  if (sources.some(source => source.error || source.firstCollectionError
+    || source.completionStatus === 'partial'
+    || source.completionStatus === 'engine_incomplete')) return false;
+  const fields = ['collectionState', 'analysisState', 'isAnalysisRunning', 'activeCollectionCount', 'pendingCollectionCount'];
+  const observed = sources.some(source => fields.some(key => source[key] !== undefined && source[key] !== null));
+  if (!observed) return null;
+  const states = key => sources.map(source => source[key])
+    .filter(value => value !== undefined && value !== null)
+    .map(value => String(value).trim().toLowerCase());
+  const collection = states('collectionState');
+  const analysis = states('analysisState');
+  const busy = sources.some(source => source.isAnalysisRunning === true
+    || ['activeCollectionCount', 'pendingCollectionCount'].some(key => {
+      const value = source[key];
+      return value !== undefined && value !== null && (!Number.isFinite(Number(value)) || Number(value) !== 0);
+    }));
+  return !busy && collection.length > 0 && analysis.length > 0
+    && collection.every(value => /^(completed|waiting_for_page_activity)$/.test(value))
+    && analysis.every(value => /^(complete|completed)$/.test(value));
+}
+
 function classifyPtkDrainStatus(status = null) {
   const value = unwrapPtkStatus(status);
   const statusText = String(value && value.status || status && status.status || '').toLowerCase();
   const engines = value && value.engines && typeof value.engines === 'object' ? value.engines : {};
   const engineEntries = Object.entries(engines);
   if (!engineEntries.length) {
-    const terminal = ['completed', 'complete', 'done', 'none'].includes(statusText);
+    const terminal = ['completed', 'complete', 'done', 'none'].includes(statusText)
+      && value?.releaseStatus !== 'incomplete'
+      && !['partial', 'engine_incomplete', 'publisher_incomplete'].includes(value?.completionStatus);
     const idle = terminal || ['idle', 'stopped'].includes(statusText);
     return {
       available: Boolean(value),
@@ -1936,6 +2067,8 @@ function classifyPtkDrainStatus(status = null) {
   let plannedTotal = 0;
   let completedTotal = 0;
   let cancelledTotal = 0;
+  let sastIncomplete = false;
+  let dastUnsettled = false;
   for (const [engine, engineStatus] of engineEntries) {
     const progress = engineStatus && engineStatus.progress || {};
     const done = Number(progress.done);
@@ -1964,8 +2097,26 @@ function classifyPtkDrainStatus(status = null) {
       && remaining === null
       && queueCount === 0
       && !stoppedOrCancelled;
-    const engineIdle = explicitIdle || stoppedNoRemaining || finiteWaitingComplete || passiveRuntimeComplete || (!running && queueEmpty);
-    const engineComplete = finitePlanComplete || idleNoRemaining || stoppedNoRemaining || finiteWaitingComplete || passiveRuntimeComplete || (engineIdle && !running);
+    let engineIdle = explicitIdle || stoppedNoRemaining || finiteWaitingComplete || passiveRuntimeComplete || (!running && queueEmpty);
+    let engineComplete = finitePlanComplete || idleNoRemaining || stoppedNoRemaining || finiteWaitingComplete || passiveRuntimeComplete || (engineIdle && !running);
+    if (String(engine).toUpperCase() === 'DAST') {
+      // The active DAST session stays running while its worker is quiescent.
+      // Its idle flag is exposed only after the exact owner's event cursor drains.
+      const verifiedIdle = explicitIdle && queueEmpty && !engineStatus?.error;
+      const verifiedStop = stoppedNoRemaining && engineStatus?.isRunning !== true
+        && engineStatus?.completionStatus === 'completed' && !engineStatus?.error;
+      engineIdle = verifiedIdle || verifiedStop;
+      engineComplete = engineIdle;
+      dastUnsettled = dastUnsettled || !engineComplete;
+    }
+    if (String(engine).toUpperCase() === 'SAST') {
+      const nativeSettled = sastNativeSettlement(engineStatus);
+      const legacyTerminal = nativeSettled === null && !running
+        && /^(completed|complete|done|stopped|cancelled)$/.test(stateText.toLowerCase());
+      engineIdle = queueEmpty && !/^error$/i.test(stateText) && (nativeSettled === true || legacyTerminal);
+      engineComplete = engineIdle;
+      sastIncomplete = sastIncomplete || !engineComplete;
+    }
     const cancelled = planned !== null && completed !== null && planned > completed && stoppedOrCancelled && !engineComplete
       ? planned - completed
       : 0;
@@ -1993,7 +2144,10 @@ function classifyPtkDrainStatus(status = null) {
   return {
     available: true,
     status: statusText || null,
-    complete: allComplete || ['completed', 'complete', 'done'].includes(statusText),
+    complete: !sastIncomplete && !dastUnsettled
+      && value?.releaseStatus !== 'incomplete'
+      && !['partial', 'engine_incomplete', 'publisher_incomplete'].includes(value?.completionStatus)
+      && (allComplete || ['completed', 'complete', 'done'].includes(statusText)),
     idle: allIdle,
     partial,
     planned: plannedTotal,
@@ -2004,7 +2158,7 @@ function classifyPtkDrainStatus(status = null) {
   };
 }
 
-async function waitForPtkScanStop(page, config = {}, logger = null) {
+async function waitForPtkScanStop(page, config = {}, logger = null, statusOptions = {}) {
   const { readPtkStatus } = require('../browser/ptkBridge.cjs');
   const deadline = Date.now() + ptkExportDrainMs(config);
   let latest = null;
@@ -2013,12 +2167,17 @@ async function waitForPtkScanStop(page, config = {}, logger = null) {
       timeoutMs: Math.min(ptkOperationTimeoutMs(config), Math.max(1, deadline - Date.now())),
       readStatus: () => readPtkStatus(page, {
         ...(config.ptk || {}),
-        timeoutMs: ptkOperationTimeoutMs(config)
+        timeoutMs: ptkOperationTimeoutMs(config),
+        statusOptions
       })
     });
     const status = extractPtkScanStatus(latest);
     if (logger && typeof logger.debug === 'function') logger.debug('PTK scan stop poll', status || latest.reason || '');
-    if (status === 'completed' || status === 'error' || status === 'none') {
+    const native = unwrapPtkStatus(latest);
+    const sast = Object.entries(native && native.engines || {}).find(([name]) => name.toUpperCase() === 'SAST');
+    const sastUnsettled = sast && !classifyPtkDrainStatus({ engines: { SAST: sast[1] } }).complete;
+    const foreignSession = statusOptions.sessionId && native && native.sessionId && native.sessionId !== statusOptions.sessionId;
+    if (!foreignSession && (status === 'error' || status === 'none' || status === 'completed' && !sastUnsettled)) {
       return {
         completed: status === 'completed' || status === 'none',
         status,
@@ -2156,13 +2315,42 @@ function engineRuntimeForLifecycle(engine = null) {
   return engine;
 }
 
-function ptkLifecycleFromResults({ lifecycleStart = null, stopped = null, stopStatus = null, exported = null, exportAttempts = [], findings = [], drain = null, reason = null } = {}) {
+function finalNativeStopCompleted({ lifecycleStart, stopped, stopStatus, exported, finalStatus }) {
+  const expectedSession = ptkSessionIdFromLifecycleStart(lifecycleStart);
+  if (!expectedSession || !stopped || stopped.stopped !== true
+    || !stopStatus || stopStatus.completed === true || stopStatus.reason !== 'stop_wait_timeout'
+    || !exported || exported.exported !== true || exported.collected !== true
+    || !exported.validity || exported.validity.valid !== true
+    || exported.findingsApiFallbackUsed === true || exported.evidence && exported.evidence.findingsApiFallbackUsed === true
+    || !finalStatus || finalStatus.ok !== true) return false;
+  const value = unwrapPtkStatus(finalStatus);
+  if (!value || value.ok === false || value.sessionId !== expectedSession || value.status !== 'completed'
+    || value.completionStatus && value.completionStatus !== 'completed'
+    || value.releaseStatus === 'incomplete' || value.error) return false;
+  const engines = Object.entries(value.engines || {});
+  if (!engines.length) return false;
+  const requested = lifecycleStart.engineSelectionRequested || [];
+  if (requested.some(name => !engines.some(([actual]) => actual.toUpperCase() === name.toUpperCase()))) return false;
+  return engines.every(([name, engine]) => {
+    if (!engine || !/^(completed|complete|done|stopped|cancelled|idle)$/i.test(engine.status || '')
+      || engine.isRunning !== false || engine.isSessionRunning === true
+      || engine.isAnalysisRunning === true || engine.error || /error|fail/i.test(engine.status || '')) return false;
+    if (name.toUpperCase() === 'SAST' && !classifyPtkDrainStatus({ engines: { SAST: engine } }).complete) return false;
+    const sources = [engine, engine.runtime, engine.progress, engine.publisher].filter(value => value && typeof value === 'object');
+    return sources.every(source => ['activeTasks', 'taskQueue', 'requestQueue', 'pendingPlans', 'planning',
+      'pendingCaptures', 'pendingFindingReports', 'pendingCount'].every(key => source[key] === undefined
+        || source[key] === null || Number.isFinite(Number(source[key])) && Number(source[key]) === 0));
+  });
+}
+
+function ptkLifecycleFromResults({ lifecycleStart = null, stopped = null, stopStatus = null, finalStatus = null, exported = null, exportAttempts = [], findings = [], drain = null, reason = null } = {}) {
   const validity = exported && exported.validity || null;
   const findingsCount = Array.isArray(findings) ? findings.length : 0;
   const bridgeDetected = Boolean((lifecycleStart && lifecycleStart.bridgeDetected) || (exported && exported.available));
-  const stopCompleted = stopStatus ? stopStatus.completed === true : Boolean(stopped && stopped.stopped);
+  const reconciledStop = finalNativeStopCompleted({ lifecycleStart, stopped, stopStatus, exported, finalStatus });
+  const stopCompleted = reconciledStop || (stopStatus ? stopStatus.completed === true : Boolean(stopped && stopped.stopped));
   const drainedComplete = drain && drain.status === 'completed' && drain.latest;
-  const attackCompletionSource = drainedComplete
+  const attackCompletionSource = reconciledStop ? unwrapPtkStatus(finalStatus) : drainedComplete
     ? drain.latest.status !== undefined ? drain.latest.status : drain.latest
     : exported && exported.evidence && exported.evidence.status || stopStatus && stopStatus.latest && stopStatus.latest.status || drain && drain.latest && drain.latest.status || null;
   const attackCompletion = summarizePtkAttackCompletion(attackCompletionSource);
@@ -2177,21 +2365,22 @@ function ptkLifecycleFromResults({ lifecycleStart = null, stopped = null, stopSt
     .filter(Boolean);
   const beforeStopAttempts = attemptSummaries.filter(attempt => ['before-stop', 'retry-status-page'].includes(attempt.stage));
   const rawStatusSamples = ptkRawStatusSamples({ lifecycleStart, drain, exported, exportAttempts, stopStatus, stopped });
+  if (finalStatus) rawStatusSamples.push({ stage: 'after-export-stop-reconciliation', status: unwrapPtkStatus(finalStatus) });
   const inconsistencies = ptkLifecycleInconsistencies({ exported, exportAttempts, drain, attackCompletion });
   return {
     bridgeDetected,
     scanStarted: Boolean(lifecycleStart && lifecycleStart.scanStarted),
     scanStopped: stopCompleted,
     stopRequested: Boolean(stopped && stopped.stopped),
-    stopStatus: stopStatus && stopStatus.status || null,
+    stopStatus: reconciledStop ? 'completed' : stopStatus && stopStatus.status || null,
     exportAttempted: true,
-    exportSucceeded: Boolean(exported && exported.exported),
+    exportSucceeded: ptkExportIsUsable(exported),
     exportAttemptStage: exported && exported.exportAttemptStage || null,
     exportAttempts: attemptSummaries,
     exportBeforeStopAttempted: beforeStopAttempts.length > 0,
-    exportBeforeStopSucceeded: beforeStopAttempts.some(attempt => attempt.exported === true),
-    exportRecoveredAfterStop: Boolean(exported && exported.exported && exported.exportAttemptStage === 'after-stop'),
-    exportFailureBeforeStop: beforeStopAttempts.some(attempt => attempt.exported === false),
+    exportBeforeStopSucceeded: beforeStopAttempts.some(attempt => attempt.exported === true && (!attempt.validityStatus || attempt.validityStatus === 'valid')),
+    exportRecoveredAfterStop: Boolean(ptkExportIsUsable(exported) && exported.exportAttemptStage === 'after-stop'),
+    exportFailureBeforeStop: beforeStopAttempts.some(attempt => attempt.exported === false || attempt.validityStatus && attempt.validityStatus !== 'valid'),
     exportLookupSource,
     exportRetrievalResolved,
     findingsApiFallbackUsed,
@@ -2378,7 +2567,13 @@ async function scenarioHandler(context = {}) {
         scenario
       }, session, context.keepSession);
     }
-    if (!scenario.ok && context.config.scenario.continueOnFailure !== true) {
+    // Required v3 authentication cannot be weakened by the legacy global
+    // "continue anyway" setting, including auth blocked by an earlier step.
+    const requiredAuthUnverified = ['ptk-scenario-v3', 'ptk-scenario-v4'].includes(compiled.scenario.version)
+      && compiled.scenario.steps.some(step => step.type === 'auth'
+        && !scenario.stepResults.some(result => result.stepId === step.id
+          && result.ok === true && result.result?.verification?.ok === true));
+    if (requiredAuthUnverified || (!scenario.ok && context.config.scenario.continueOnFailure !== true)) {
       const coverage = createEmptyCoverage(context.telemetry && context.telemetry.toSummary ? context.telemetry.toSummary() : {});
       coverage.scenario = summarizeScenarioStatus(scenario);
       coverage.authPreflight = buildAuthPreflightArtifact(coverage.scenario, context.config);
@@ -2592,7 +2787,7 @@ async function agentHandler(context = {}) {
   const session = context.page
     ? { page: context.page, close: async () => {} }
     : context.session || await openBrowserTarget(context);
-  const ptkStart = await beginPtkScan(session && session.page, {
+  const ptkStart = context.ptkLifecycleStart || await beginPtkScan(session && session.page, {
     config: context.config,
     telemetry: context.telemetry,
     logger: context.logger,
@@ -2711,6 +2906,11 @@ async function agentHandler(context = {}) {
     });
     let agent;
     try {
+      if (isAgentTargetPageClosed(session && session.page)) {
+        const error = new Error('agent_target_page_closed_before_model');
+        error.code = 'agent_target_page_closed_before_model';
+        throw error;
+      }
       agent = await runAgentManagerV2({
       config: context.config,
       coverage: missionCoverage,
@@ -3074,7 +3274,7 @@ async function drainPtkForAgentPhase({ page = null, context = {}, lifecycleStart
     sessionId: sessionId ? '[REDACTED]' : null
   });
   try {
-    const drain = await drainPtkBeforeStop(page, config, context.logger, context.telemetry, bridge, sessionId);
+    const drain = await drainPtkBeforeStop(page, config, context.logger, context.telemetry, bridge, sessionId, lifecycleStart.engineSelectionRequested);
     writeAgentRowLifecycle(context, `${eventPrefix}_completed`, {
       status: drain && drain.status || null,
       reason: drain && drain.reason || null,

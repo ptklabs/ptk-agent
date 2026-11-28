@@ -71,6 +71,9 @@ function buildExecutionPlan(config = {}, options = {}) {
     stages = ['security-engines-start', 'crawler', 'security-engines-drain', 'findings-export'];
   }
 
+  if (config.authentication?.macroFile) {
+    stages.splice(1, 0, 'auth-macro-replay', 'auth-verification');
+  }
   return {
     schemaVersion: EXECUTION_PLAN_SCHEMA,
     requested: {

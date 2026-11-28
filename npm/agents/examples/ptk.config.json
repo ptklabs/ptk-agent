@@ -142,6 +142,7 @@
     "requireFindingsExport": false,
     "allowMissing": true,
     "exportDrainMs": 10000,
+    "exportTimeoutMs": 0,
     "drainMode": "off",
     "drainTimeoutMs": 0,
     "requireAttackCompletion": false,

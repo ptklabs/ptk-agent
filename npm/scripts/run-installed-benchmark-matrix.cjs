@@ -35,6 +35,34 @@ function createInstalledRunner({ packageRoot, cliPath }) {
   return async function runInstalledPtkScan(options = {}) {
     const outputDir = path.resolve(options.outputDir);
     fs.mkdirSync(outputDir, { recursive: true });
+    const uiFixtureScript = process.env.PTK_RELEASE_UI_FIXTURE_SCRIPT;
+    if (uiFixtureScript) {
+      const evidencePath = path.join(outputDir, 'ui-fixture-preflight.json');
+      if (!fs.existsSync(uiFixtureScript)) {
+        throw new Error('The configured UI fixture preflight script is missing.');
+      }
+      const preflight = spawnSync(process.execPath, [uiFixtureScript], {
+        cwd: path.dirname(uiFixtureScript),
+        env: {
+          ...process.env,
+          PTK_TARGET: String(options.url || ''),
+          PTK_LOGIN_EMAIL: String(options.username || ''),
+          PTK_LOGIN_PASSWORD: String(options.password || ''),
+          PTK_BROWSER: process.env.PTK_RELEASE_UI_BROWSER || 'chrome',
+          PTK_BROWSER_PATH: process.env.PTK_CHROME_BINARY || '',
+          PTK_PREFLIGHT_EVIDENCE: evidencePath
+        },
+        encoding: 'utf8',
+        maxBuffer: 1024 * 1024
+      });
+      let evidence = null;
+      try { evidence = JSON.parse(fs.readFileSync(evidencePath, 'utf8')); } catch (_) {}
+      if (preflight.status !== 0 || evidence?.status !== 'passed' || evidence.extensionLoaded !== false
+          || evidence.finalRows !== 0 || evidence.serverVerifiedZero !== true
+          || evidence.target !== String(options.url || '').replace(/\/+$/, '')) {
+        throw new Error('UI fixture preflight did not verify an empty basket; scan not started.');
+      }
+    }
     const reportPath = path.join(outputDir, 'installed-cli-result.json');
     const stdoutPath = path.join(outputDir, 'installed-cli.stdout.log');
     const stderrPath = path.join(outputDir, 'installed-cli.stderr.log');
@@ -43,6 +71,7 @@ function createInstalledRunner({ packageRoot, cliPath }) {
     addValue(args, '--scenario', options.scenarioEnabled ? options.scenario : null);
     if (options.scenarioContinueOnFailure) args.push('--scenario-continue-on-failure');
     addValue(args, '--engines', (options.requestedEngines || ['DAST', 'IAST', 'SAST']).join(','));
+    addValue(args, '--chrome-binary', process.env.PTK_CHROME_BINARY);
     addValue(args, '--max-routes', options.maxRoutes);
     addValue(args, '--crawl-depth', options.maxDepth);
     addValue(args, '--max-route-ms', options.maxRouteMs);
@@ -90,7 +119,10 @@ function createInstalledRunner({ packageRoot, cliPath }) {
       env: childEnv,
       encoding: 'utf8',
       maxBuffer: 128 * 1024 * 1024,
-      timeout: Number(process.env.PTK_INSTALLED_SCAN_TIMEOUT_MS || 900000)
+      // This outer watchdog must cover crawl, the configured 10-minute PTK
+      // drain, provider turns, Stop, export, and result serialization. The
+      // previous 15-minute cap killed a completed drain before JSON output.
+      timeout: Number(process.env.PTK_INSTALLED_SCAN_TIMEOUT_MS || 1800000)
     });
     fs.writeFileSync(stdoutPath, execution.stdout || '', 'utf8');
     fs.writeFileSync(stderrPath, execution.stderr || '', 'utf8');
@@ -102,15 +134,27 @@ function createInstalledRunner({ packageRoot, cliPath }) {
       throw new Error(`Installed ptk-scan did not write its JSON result (${reason}); see ${stderrPath}`);
     }
     const result = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+    const timedOut = execution.error?.code === 'ETIMEDOUT';
     result.installedCli = {
       packageRoot,
       cliPath,
       exitCode: execution.status,
       signal: execution.signal || null,
+      timedOut,
+      timeoutCode: timedOut ? 'ETIMEDOUT' : null,
       stdoutPath,
       stderrPath,
       reportPath
     };
+    const executionPath = path.join(outputDir, 'installed-cli-execution.json');
+    fs.writeFileSync(executionPath, JSON.stringify({
+      exitCode: result.installedCli.exitCode,
+      signal: result.installedCli.signal,
+      timedOut,
+      timeoutCode: result.installedCli.timeoutCode
+    }, null, 2) + '\n', { mode: 0o600 });
+    // Matrix normalization retains artifacts, not arbitrary runner fields.
+    result.artifacts = { ...(result.artifacts || {}), installedCliExecution: executionPath };
     return result;
   };
 }

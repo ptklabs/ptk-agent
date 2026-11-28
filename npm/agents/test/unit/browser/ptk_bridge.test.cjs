@@ -29,6 +29,16 @@ function createMockPage(windowState) {
   };
 }
 
+test('unlimited PTK bridge operations still propagate page failures', async () => {
+  const pageError = new Error('Target page, context or browser has been closed');
+  const page = { evaluate: async () => { throw pageError; } };
+
+  const result = await invokeBridgeMethod(page, 'export', [], { timeoutMs: 0 });
+
+  assert.equal(result.ok, false);
+  assert.match(result.reason, /closed/);
+});
+
 test('PTK bridge detection discovers PTK_AGENT metadata, capabilities, and method groups', async () => {
   const page = createMockPage({
     PTK_AGENT: {
@@ -463,6 +473,66 @@ test('PTK bridge lifecycle does not treat ok:false method results as success', a
   assert.equal(start.reason, 'automation_disabled');
 });
 
+test('PTK drain status falls back on empty, incomplete, or foreign-session replies', async () => {
+  const scoped = { ok: true, status: 'running', sessionId: 'owned', engines: { IAST: { status: 'running' } } };
+  for (const reply of [
+    undefined,
+    {},
+    { ok: true, status: 'unknown', sessionId: null, engines: {} },
+    { ok: true, status: 'completed', sessionId: 'foreign' },
+    { ok: true, status: 'running', sessionId: 'owned', engines: {} },
+    { ok: true, status: 'running', sessionId: 'owned', engines: { IAST: {} } }
+  ]) {
+    const calls = [];
+    const page = createMockPage({
+      PTK_AGENT: {
+        scanStatus(options) {
+          calls.push(['agent', options.sessionId]);
+          return reply;
+        }
+      },
+      PTK_AUTOMATION: {
+        getSessionProgress(options) {
+          calls.push(['automation', options.sessionId]);
+          return scoped;
+        }
+      }
+    });
+
+    const result = await readPtkStatus(page, {
+      requireSessionStatus: true,
+      statusOptions: { sessionId: 'owned' }
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.invocation.fallbackFrom, 'PTK_AGENT');
+    assert.equal(result.invocation.fallbackReason, reply?.sessionId === 'foreign'
+      ? 'ptk_status_session_mismatch' : 'ptk_engine_status_unavailable');
+    assert.deepEqual(result.status, scoped);
+    assert.deepEqual(calls, [['agent', 'owned'], ['automation', 'owned']]);
+  }
+});
+
+test('PTK drain accepts a terminal reply only for the requested session', async () => {
+  const page = createMockPage({
+    PTK_AGENT: {
+      scanStatus() {
+        return { ok: true, status: 'completed', sessionId: 'owned' };
+      }
+    }
+  });
+
+  for (const sessionId of ['foreign', undefined]) {
+    const result = await readPtkStatus(page, { requireSessionStatus: true, statusOptions: { sessionId } });
+    assert.equal(result.ok, false);
+    assert.equal(result.status, null);
+    assert.equal(result.reason, 'ptk_status_session_mismatch');
+  }
+  const result = await readPtkStatus(page, { requireSessionStatus: true, statusOptions: { sessionId: 'owned' } });
+  assert.equal(result.ok, true);
+  assert.equal(result.status.status, 'completed');
+});
+
 test('PTK findings/export validity distinguishes missing bridge and missing export', async () => {
   const missing = await exportPtkEvidence(createMockPage({}));
   assert.equal(missing.validity.status, 'invalid_no_ptk_bridge');
@@ -503,7 +573,7 @@ test('PTK findings API fallback does not validate a failed full export invocatio
   assert.equal(exported.validity.hasFindingsExport, false);
 });
 
-test('PTK_AGENT retrieval-plan exports are fetched through PTK_AUTOMATION chunks', async () => {
+test('PTK_AGENT unlimited retrieval-plan exports are fetched and released through PTK_AUTOMATION chunks', async () => {
   const calls = [];
   const report = {
     findings: [{ engine: 'DAST', title: 'DOM XSS', severity: 'high' }],
@@ -560,7 +630,7 @@ test('PTK_AGENT retrieval-plan exports are fetched through PTK_AUTOMATION chunks
     }
   });
 
-  const exported = await exportPtkEvidence(page);
+  const exported = await exportPtkEvidence(page, { timeoutMs: 0 });
 
   assert.equal(exported.exported, true);
   assert.equal(exported.retrieval.ok, true);
@@ -733,6 +803,24 @@ test('PTK_AGENT retrieval-plan failure does not claim export evidence success', 
   assert.equal(exported.validity.status, 'invalid_no_findings_export');
   assert.equal(exported.evidence.retrieval.reason, 'retrieval_plan_failed');
   assert.deepEqual(calls.map(call => call[0]), ['exportFullReport', 'exportScanChunk', 'releaseExportScan', 'getFindings']);
+});
+
+test('empty PTK retrieval plan is not valid findings export evidence', async () => {
+  const page = createMockPage({
+    PTK_AGENT: {
+      scanStatus() { return { ok: true, status: 'completed' }; },
+      exportFullReport() { return { ok: true, mode: 'retrieval-plan', scans: [] }; },
+      getFindings() { return { ok: true, findings: [] }; }
+    }
+  });
+
+  const exported = await exportPtkEvidence(page);
+
+  assert.equal(exported.exported, true);
+  assert.equal(exported.retrieval.ok, false);
+  assert.equal(exported.evidence.retrieval.reason, 'empty_retrieval_plan');
+  assert.equal(exported.validity.status, 'invalid_no_findings_export');
+  assert.equal(exported.findings.length, 0);
 });
 
 test('PTK retrieval-plan timeout may collect findings API fallback without validating export', async () => {

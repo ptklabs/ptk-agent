@@ -8,6 +8,8 @@ const REQUIRED_CAPABILITIES = [
 ];
 
 const VALID_ENGINES = new Set(['DAST', 'IAST', 'SAST', 'SCA']);
+const DEFAULT_STOP_TIMEOUT_MS = 180000;
+const STOP_PROGRESS_POLL_MS = 250;
 
 class PtkBridgeError extends Error {
   constructor(message, code, details = null, cause = null) {
@@ -21,6 +23,30 @@ class PtkBridgeError extends Error {
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function stopTimeoutMs(value) {
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms <= 0) return DEFAULT_STOP_TIMEOUT_MS;
+  return Math.max(250, Math.min(DEFAULT_STOP_TIMEOUT_MS, Math.floor(ms)));
+}
+
+async function beforeStopDeadline(operation, deadline) {
+  const unconfirmed = () => new PtkBridgeError(
+    'PTK Stop did not confirm completion for the requested session',
+    'PTK_STOP_UNCONFIRMED'
+  );
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw unconfirmed();
+  let timer;
+  try {
+    const timeout = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(unconfirmed()), remaining);
+    });
+    return await Promise.race([operation(), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function normalizeEngines(value, fallback = ['DAST']) {
@@ -43,6 +69,19 @@ function normalizeSessionId(result) {
 
 function isFailureResult(result) {
   return result && typeof result === 'object' && (result.ok === false || result.status === 'error');
+}
+
+function isConfirmedWaitedStop(result, sessionId) {
+  return Boolean(result && result.sessionId === sessionId && result.status === 'completed'
+    && !isFailureResult(result) && result.releaseStatus !== 'incomplete'
+    && (!result.completionStatus || result.completionStatus === 'completed'));
+}
+
+function isConfirmedPhysicalPartialStop(result, sessionId) {
+  return Boolean(result && result.sessionId === sessionId && result.status === 'completed'
+    && result.completionStatus === 'engine_incomplete' && result.releaseStatus === 'incomplete'
+    && result.finishedAt && result.stopRequestedAt
+    && result.finalSummary?.status === 'engine_incomplete');
 }
 
 function errorMessage(result, fallback) {
@@ -206,11 +245,14 @@ class PTKBridge {
     if (!sessionId) {
       throw new PtkBridgeError('PTK session id is required to stop a scan', 'PTK_SESSION_ID_MISSING');
     }
-    const result = await this.call('endSession', {
+    const wait = options.wait === true;
+    const deadline = wait ? Date.now() + stopTimeoutMs(options.stopTimeoutMs) : null;
+    const stop = () => this.call('endSession', {
       ...options,
       sessionId,
-      wait: options.wait === true
+      wait
     });
+    const result = wait ? await beforeStopDeadline(stop, deadline) : await stop();
     if (isFailureResult(result)) {
       throw new PtkBridgeError(
         `PTK endSession failed: ${errorMessage(result, 'unknown_error')}`,
@@ -218,8 +260,35 @@ class PTKBridge {
         result
       );
     }
-    if (options.wait !== false) this.sessionId = null;
-    return { ok: true, ...result };
+    const progress = wait ? await this._confirmWaitedStop(sessionId, deadline) : null;
+    if (options.wait !== false && this.sessionId === sessionId) this.sessionId = null;
+    return {
+      ok: true,
+      ...result,
+      ...(progress ? {
+        sessionId,
+        status: progress.status,
+        completionStatus: progress.completionStatus || progress.status,
+        releaseStatus: progress.releaseStatus ?? null
+      } : {})
+    };
+  }
+
+  async _confirmWaitedStop(sessionId, deadline) {
+    while (true) {
+      const progress = await beforeStopDeadline(() => this.getSessionProgress({ sessionId }), deadline);
+      if (isConfirmedWaitedStop(progress, sessionId)) return progress;
+      if (progress?.sessionId === sessionId) {
+        if (isFailureResult(progress) || progress.status === 'cancelled'
+          || progress.status === 'completed') {
+          throw new PtkBridgeError('PTK session ended with an unsuccessful Stop', 'PTK_STOP_FAILED', progress);
+        }
+      }
+      if (progress?.error === 'bridge_method_unavailable:getSessionProgress') {
+        throw new PtkBridgeError('PTK Stop requires session progress confirmation', 'PTK_CAPABILITY_MISSING');
+      }
+      await sleep(Math.min(STOP_PROGRESS_POLL_MS, Math.max(0, deadline - Date.now())));
+    }
   }
 
   getStats(options = {}) {
@@ -260,6 +329,8 @@ module.exports = {
   REQUIRED_CAPABILITIES,
   VALID_ENGINES,
   createPtkBridge,
+  isConfirmedPhysicalPartialStop,
+  isConfirmedWaitedStop,
   normalizeEngines,
   normalizeSessionId,
   sleep,

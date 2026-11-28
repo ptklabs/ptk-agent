@@ -16,9 +16,9 @@ const {
 const DEFAULT_PROVIDER_TIMEOUT_MS = 60000;
 
 class CodexProvider {
-  constructor({ model = 'gpt-5.3-codex-spark', maxProviderMs = DEFAULT_PROVIDER_TIMEOUT_MS, cwd = process.cwd() } = {}) {
+  constructor({ model = null, maxProviderMs = DEFAULT_PROVIDER_TIMEOUT_MS, cwd = process.cwd() } = {}) {
     this.kind = 'codex';
-    this.model = model || 'gpt-5.3-codex-spark';
+    this.model = model || null;
     this.maxProviderMs = maxProviderMs;
     this.cwd = cwd;
   }
@@ -86,7 +86,7 @@ function runCodex(prompt, { model, cwd, timeoutMs } = {}) {
     if (model) args.push('-m', model);
     args.push(prompt);
 
-    const child = spawn('codex', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.env.PTK_CODEX_BIN || 'codex', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let stdoutTruncated = false;

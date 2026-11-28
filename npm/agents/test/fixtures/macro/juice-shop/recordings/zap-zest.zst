@@ -1,7 +1,7 @@
 {
   "about": "This is a Zest script. For more details about Zest visit https://github.com/zaproxy/zest/",
   "zestVersion": "0.3",
-  "title": "juice-shop-visible-journey",
+  "title": "juice-shop",
   "description": "",
   "prefix": "",
   "type": "StandAlone",
@@ -16,7 +16,7 @@
       "index": 1,
       "enabled": true,
       "elementType": "ZestComment",
-      "comment": "Recorded by ZAP by Checkmarx Recorder 0.2.3 on Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36"
+      "comment": "Recorded by ZAP by Checkmarx Recorder 0.2.3 on Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
     },
     {
       "windowHandle": "windowHandle1",
@@ -31,26 +31,25 @@
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/div[4]/div[2]/div/mat-dialog-container/div/div/app-welcome-banner/div[2]/button[2]/span[2]/span",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[3]/span[4]",
       "index": 3,
-      "waitForMsec": 5000,
+      "waitForMsec": 10000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
     },
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/div[4]/div[2]/div/mat-dialog-container/div/div/app-welcome-banner/div[2]/button[2]/span[2]/span",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[3]/span[4]",
       "index": 4,
-      "waitForMsec": 5000,
+      "waitForMsec": 10000,
       "enabled": true,
-      "ptkOptional": true,
       "elementType": "ZestClientElementClick"
     },
     {
       "windowHandle": "windowHandle1",
       "type": "cssSelector",
-      "element": "body > div > div > a",
+      "element": "body > div > div > div > div > div > button > span > span",
       "index": 5,
       "waitForMsec": 5000,
       "enabled": true,
@@ -59,17 +58,16 @@
     {
       "windowHandle": "windowHandle1",
       "type": "cssSelector",
-      "element": "body > div > div > a",
+      "element": "body > div > div > div > div > div > button > span > span",
       "index": 6,
       "waitForMsec": 5000,
       "enabled": true,
-      "ptkOptional": true,
       "elementType": "ZestClientElementClick"
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[3]/span[2]/span",
+      "type": "id",
+      "element": "email",
       "index": 7,
       "waitForMsec": 5000,
       "enabled": true,
@@ -77,8 +75,8 @@
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[3]/span[2]/span",
+      "type": "id",
+      "element": "email",
       "index": 8,
       "waitForMsec": 5000,
       "enabled": true,
@@ -86,46 +84,10 @@
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "cssSelector",
-      "element": "body > div > div > div > div > div > button > span > span",
+      "type": "id",
+      "element": "email",
       "index": 9,
       "waitForMsec": 10000,
-      "enabled": true,
-      "elementType": "ZestClientElementScrollTo"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "cssSelector",
-      "element": "body > div > div > div > div > div > button > span > span",
-      "index": 10,
-      "waitForMsec": 10000,
-      "enabled": true,
-      "elementType": "ZestClientElementClick"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "id",
-      "element": "email",
-      "index": 11,
-      "waitForMsec": 5000,
-      "enabled": true,
-      "elementType": "ZestClientElementScrollTo"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "id",
-      "element": "email",
-      "index": 12,
-      "waitForMsec": 5000,
-      "enabled": true,
-      "elementType": "ZestClientElementClick"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "id",
-      "element": "email",
-      "index": 13,
-      "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
     },
@@ -134,8 +96,8 @@
       "windowHandle": "windowHandle1",
       "type": "id",
       "element": "email",
-      "index": 14,
-      "waitForMsec": 5000,
+      "index": 10,
+      "waitForMsec": 10000,
       "enabled": true,
       "elementType": "ZestClientElementSendKeys"
     },
@@ -143,7 +105,7 @@
       "windowHandle": "windowHandle1",
       "type": "id",
       "element": "password",
-      "index": 15,
+      "index": 11,
       "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
@@ -152,7 +114,7 @@
       "windowHandle": "windowHandle1",
       "type": "id",
       "element": "password",
-      "index": 16,
+      "index": 12,
       "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementClick"
@@ -161,8 +123,8 @@
       "windowHandle": "windowHandle1",
       "type": "id",
       "element": "password",
-      "index": 17,
-      "waitForMsec": 5000,
+      "index": 13,
+      "waitForMsec": 10000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
     },
@@ -171,8 +133,8 @@
       "windowHandle": "windowHandle1",
       "type": "id",
       "element": "password",
-      "index": 18,
-      "waitForMsec": 5000,
+      "index": 14,
+      "waitForMsec": 10000,
       "enabled": true,
       "elementType": "ZestClientElementSendKeys"
     },
@@ -180,6 +142,42 @@
       "windowHandle": "windowHandle1",
       "type": "xpath",
       "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-login/div/mat-card/div/div/button/span[2]",
+      "index": 15,
+      "waitForMsec": 5000,
+      "enabled": true,
+      "elementType": "ZestClientElementScrollTo"
+    },
+    {
+      "windowHandle": "windowHandle1",
+      "type": "xpath",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-login/div/mat-card/div/div/button/span[2]",
+      "index": 16,
+      "waitForMsec": 5000,
+      "enabled": true,
+      "elementType": "ZestClientElementClick"
+    },
+    {
+      "windowHandle": "windowHandle1",
+      "type": "xpath",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[3]/span[2]/span",
+      "index": 17,
+      "waitForMsec": 10000,
+      "enabled": true,
+      "elementType": "ZestClientElementScrollTo"
+    },
+    {
+      "windowHandle": "windowHandle1",
+      "type": "xpath",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[3]/span[2]/span",
+      "index": 18,
+      "waitForMsec": 10000,
+      "enabled": true,
+      "elementType": "ZestClientElementClick"
+    },
+    {
+      "windowHandle": "windowHandle1",
+      "type": "xpath",
+      "element": "/html/body/div[4]/div[2]/div/div/div/button[1]",
       "index": 19,
       "waitForMsec": 5000,
       "enabled": true,
@@ -188,7 +186,7 @@
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-login/div/mat-card/div/div/button/span[2]",
+      "element": "/html/body/div[4]/div[2]/div/div/div/button[1]",
       "index": 20,
       "waitForMsec": 5000,
       "enabled": true,
@@ -196,8 +194,8 @@
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[3]/span[2]/span",
+      "type": "className",
+      "element": "mdl-layout-title",
       "index": 21,
       "waitForMsec": 5000,
       "enabled": true,
@@ -205,8 +203,8 @@
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[3]/span[2]/span",
+      "type": "className",
+      "element": "mdl-layout-title",
       "index": 22,
       "waitForMsec": 5000,
       "enabled": true,
@@ -215,72 +213,54 @@
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/div[4]/div[2]/div/div/div/button[1]/span/span",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span",
       "index": 23,
-      "waitForMsec": 10000,
+      "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
     },
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/div[4]/div[2]/div/div/div/button[1]/span/span",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span",
       "index": 24,
+      "waitForMsec": 5000,
+      "enabled": true,
+      "elementType": "ZestClientElementClick"
+    },
+    {
+      "windowHandle": "windowHandle1",
+      "type": "xpath",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span",
+      "index": 25,
+      "waitForMsec": 10000,
+      "enabled": true,
+      "elementType": "ZestClientElementScrollTo"
+    },
+    {
+      "windowHandle": "windowHandle1",
+      "type": "xpath",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span",
+      "index": 26,
       "waitForMsec": 10000,
       "enabled": true,
       "elementType": "ZestClientElementClick"
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "className",
-      "element": "material-icons",
-      "index": 25,
-      "waitForMsec": 5000,
-      "enabled": true,
-      "elementType": "ZestClientElementScrollTo"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "className",
-      "element": "material-icons",
-      "index": 26,
-      "waitForMsec": 5000,
-      "enabled": true,
-      "elementType": "ZestClientElementClick"
-    },
-    {
-      "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[2]/div/mat-card/div/div[2]/button/span[2]/span",
       "index": 27,
-      "waitForMsec": 5000,
+      "waitForMsec": 10000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
     },
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[1]/div/mat-card/div/div[2]/button/span[2]/span",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[2]/div/mat-card/div/div[2]/button/span[2]/span",
       "index": 28,
-      "waitForMsec": 5000,
-      "enabled": true,
-      "elementType": "ZestClientElementClick"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[2]/div/mat-card/div/div[2]/button/span[2]/span",
-      "index": 29,
-      "waitForMsec": 5000,
-      "enabled": true,
-      "elementType": "ZestClientElementScrollTo"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-search-result/div/div/div[2]/mat-grid-list/div/mat-grid-tile[2]/div/mat-card/div/div[2]/button/span[2]/span",
-      "index": 30,
-      "waitForMsec": 5000,
+      "waitForMsec": 10000,
       "enabled": true,
       "elementType": "ZestClientElementClick"
     },
@@ -288,6 +268,24 @@
       "windowHandle": "windowHandle1",
       "type": "xpath",
       "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[4]/span[2]/span[1]",
+      "index": 29,
+      "waitForMsec": 10000,
+      "enabled": true,
+      "elementType": "ZestClientElementScrollTo"
+    },
+    {
+      "windowHandle": "windowHandle1",
+      "type": "xpath",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[4]/span[2]/span[1]",
+      "index": 30,
+      "waitForMsec": 10000,
+      "enabled": true,
+      "elementType": "ZestClientElementClick"
+    },
+    {
+      "windowHandle": "windowHandle1",
+      "type": "xpath",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-basket/mat-card/div/app-purchase-basket/mat-table/mat-row[1]/mat-cell[5]/button/span[3]",
       "index": 31,
       "waitForMsec": 5000,
       "enabled": true,
@@ -296,7 +294,7 @@
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/button[4]/span[2]/span[1]",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-basket/mat-card/div/app-purchase-basket/mat-table/mat-row[1]/mat-cell[5]/button/span[3]",
       "index": 32,
       "waitForMsec": 5000,
       "enabled": true,
@@ -305,25 +303,25 @@
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-basket/mat-card/div/app-purchase-basket/mat-table/mat-row[1]/mat-cell[5]/button/span[3]",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/app-mat-search-bar/span/mat-icon[2]",
       "index": 33,
-      "waitForMsec": 10000,
+      "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
     },
     {
       "windowHandle": "windowHandle1",
       "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-basket/mat-card/div/app-purchase-basket/mat-table/mat-row[1]/mat-cell[5]/button/span[3]",
+      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/app-mat-search-bar/span/mat-icon[2]",
       "index": 34,
-      "waitForMsec": 10000,
+      "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementClick"
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "className",
-      "element": "hide-lt-sm",
+      "type": "id",
+      "element": "mat-input-1",
       "index": 35,
       "waitForMsec": 5000,
       "enabled": true,
@@ -331,8 +329,8 @@
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "className",
-      "element": "hide-lt-sm",
+      "type": "id",
+      "element": "mat-input-1",
       "index": 36,
       "waitForMsec": 5000,
       "enabled": true,
@@ -340,45 +338,9 @@
     },
     {
       "windowHandle": "windowHandle1",
-      "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/app-mat-search-bar/span/mat-icon[2]",
+      "type": "id",
+      "element": "mat-input-1",
       "index": 37,
-      "waitForMsec": 10000,
-      "enabled": true,
-      "elementType": "ZestClientElementScrollTo"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "xpath",
-      "element": "/html/body/app-root/mat-sidenav-container/mat-sidenav-content/app-navbar/mat-toolbar/mat-toolbar-row/app-mat-search-bar/span/mat-icon[2]",
-      "index": 38,
-      "waitForMsec": 10000,
-      "enabled": true,
-      "elementType": "ZestClientElementClick"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "id",
-      "element": "mat-input-1",
-      "index": 39,
-      "waitForMsec": 10000,
-      "enabled": true,
-      "elementType": "ZestClientElementScrollTo"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "id",
-      "element": "mat-input-1",
-      "index": 40,
-      "waitForMsec": 10000,
-      "enabled": true,
-      "elementType": "ZestClientElementClick"
-    },
-    {
-      "windowHandle": "windowHandle1",
-      "type": "id",
-      "element": "mat-input-1",
-      "index": 41,
       "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
@@ -388,7 +350,7 @@
       "windowHandle": "windowHandle1",
       "type": "id",
       "element": "mat-input-1",
-      "index": 42,
+      "index": 38,
       "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementSendKeys"
@@ -397,7 +359,7 @@
       "windowHandle": "windowHandle1",
       "type": "id",
       "element": "mat-input-1",
-      "index": 43,
+      "index": 39,
       "waitForMsec": 5000,
       "enabled": true,
       "elementType": "ZestClientElementScrollTo"
@@ -406,8 +368,8 @@
       "windowHandle": "windowHandle1",
       "type": "id",
       "element": "mat-input-1",
-      "index": 44,
-      "waitForMsec": 5000,
+      "index": 40,
+      "waitForMsec": 10000,
       "enabled": true,
       "elementType": "ZestClientElementSubmit"
     }

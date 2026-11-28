@@ -745,6 +745,21 @@ test('ptk lifecycle summary exposes scan started and export status', () => {
   });
 });
 
+test('ptk lifecycle summary retains a failed planning drain alongside a successful final drain', () => {
+  const planningDrain = { status: 'failed', reason: 'sast_captured_source_partial:13' };
+  const drain = { status: 'completed', timedOut: false };
+  const summary = summarizePtkLifecycle({
+    coverage: {
+      agentPtkSignals: { planningDrain },
+      ptk: { exported: true, lifecycle: { scanStarted: true, exportSucceeded: true, drain } }
+    }
+  });
+
+  assert.deepEqual(summary.planningDrain, planningDrain);
+  assert.deepEqual(summary.drain, drain);
+  assert.equal(summary.exported, true);
+});
+
 test('ptk lifecycle summary treats retry-status-page export as pre-stop export attempt', () => {
   const summary = summarizePtkLifecycle({
     coverage: {

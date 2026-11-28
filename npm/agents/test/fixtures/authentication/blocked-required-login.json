@@ -1,0 +1,11 @@
+{
+  "version": "ptk-scenario-v3",
+  "steps": [
+    { "id": "before", "type": "assert-state", "target": { "text": "absent-state" }, "success": { "completed": true } },
+    {
+      "id": "login", "type": "auth", "dependsOn": ["before"],
+      "verification": { "kind": "dom", "selector": "#identity", "identity": "username" },
+      "success": { "authState": "authenticated" }
+    }
+  ]
+}

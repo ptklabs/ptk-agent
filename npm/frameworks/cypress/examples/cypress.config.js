@@ -2,6 +2,7 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const { defineConfig } = require("cypress");
+const { writePtkResults } = require("../../../browser/src/results.cjs");
 const packageRoot = process.env.PTK_PACKAGE_ROOT;
 const { setupPtkCypress } = process.env.PTK_RELEASE_TEST_MODE === "package" && packageRoot
   ? require(path.join(packageRoot, "frameworks", "cypress", "index.cjs"))
@@ -19,6 +20,9 @@ function normalizeAppBaseUrl(value) {
 }
 
 module.exports = defineConfig({
+  // Preserve this fixture's script policy for passive PTK checks. Cypress still
+  // rewrites nonces and strips unsupported directives; this is not CSP parity.
+  experimentalCspAllowList: ["default-src", "script-src", "script-src-elem"],
   e2e: {
     baseUrl: "http://localhost:3001",
     // Keep a single AUT context across tests for one long PTK scan session.
@@ -98,6 +102,12 @@ module.exports = defineConfig({
         ptkWriteJsonArtifact({ fileName, payload }) {
           return writeJsonArtifact(fileName, payload);
         },
+        ptkWriteExampleResults({ result, project, engines }) {
+          return writePtkResults(result, path.join(artifactsDir(), "example"), {
+            project,
+            engines,
+          });
+        },
       });
       on("after:spec", (_spec, results) => {
         const filePath = path.resolve(artifactsDir(), "framework-run.json");
@@ -109,8 +119,6 @@ module.exports = defineConfig({
         } catch (_) {
           current = {};
         }
-
-        if (current.status === "passed") return;
 
         const failures = Number(results && results.stats && results.stats.failures) || 0;
         if (failures <= 0) return;

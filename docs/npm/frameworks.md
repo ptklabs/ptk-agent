@@ -6,6 +6,11 @@ All browser-framework helpers assume your browser has PTK Auto loaded. If you de
 
 Public imports stay at `pentestkit/playwright`, `pentestkit/puppeteer`, `pentestkit/selenium`, and `pentestkit/cypress`. In the installed package, framework files and examples are physically stored under `node_modules/pentestkit/frameworks/`.
 
+Use `bootstrapUrl` to navigate a fresh page before bridge readiness and scan start.
+The callback then drives the measured journey on that prepared page; it does not
+perform an additional initial navigation. For an already prepared target page,
+omit `bootstrapUrl`.
+
 ## Shared Browser API
 
 Use `pentestkit/browser` when a framework exposes a Playwright-like page object with `evaluate()`:
@@ -14,11 +19,11 @@ Use `pentestkit/browser` when a framework exposes a Playwright-like page object 
 import { withPtkScan } from "pentestkit/browser";
 
 await withPtkScan(page, {
+  bootstrapUrl: "https://target.example",
   project: "checkout-flow",
   engines: ["DAST", "IAST"],
   resultsDir: ".ptk/results/checkout"
 }, async () => {
-  await page.goto("https://target.example");
   await page.getByRole("button", { name: "Search" }).click();
 });
 ```
@@ -52,11 +57,11 @@ const context = await chromium.launchPersistentContext(".ptk-profile", {
 const page = context.pages()[0] || await context.newPage();
 
 await withPtkScan(page, {
+  bootstrapUrl: "https://target.example",
   project: "playwright-flow",
   engines: ["DAST", "IAST"],
   resultsDir: ".ptk/results/playwright"
 }, async () => {
-  await page.goto("https://target.example");
   await page.locator("input[type=search]").fill("test");
   await page.keyboard.press("Enter");
 });
@@ -85,11 +90,11 @@ const options = new Options().addArguments("--user-data-dir=/path/to/ptk-profile
 const driver = await new Builder().forBrowser("chrome").setChromeOptions(options).build();
 
 await withPtkScan(driver, {
+  bootstrapUrl: "https://target.example",
   project: "selenium-flow",
   engines: ["DAST", "IAST"],
   resultsDir: ".ptk/results/selenium"
 }, async () => {
-  await driver.get("https://target.example");
   await driver.findElement(By.css("input[type=search]")).sendKeys("test", Key.ENTER);
 });
 
@@ -208,11 +213,11 @@ async function run() {
   const { browser, page, ptk } = await launchPtkBrowser();
 
   await withPtkScan(page, {
+    bootstrapUrl: "https://target.example",
     project: "puppeteer-flow",
     engines: ["DAST", "IAST"],
     resultsDir: ".ptk/results/puppeteer"
   }, async () => {
-    await page.goto("https://target.example");
     // Drive the app with Puppeteer.
   });
   await browser.close();

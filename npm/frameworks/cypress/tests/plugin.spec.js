@@ -212,7 +212,13 @@ function runPluginSpec() {
   const devLocal = JSON.parse(fs.readFileSync(path.join(preparedDir, "dev.local.json"), "utf8"));
   assert.deepStrictEqual(devLocal, {
     automationEnabled: true,
+    cypressControllerScope: {
+      version: 1,
+      namespace: "__cypress",
+      origins: ["https://app.example.test"],
+    },
   });
+  assert.strictEqual(fs.existsSync(path.join(tempExtDir, "dev.local.json")), false);
 
   const packageRoot = path.join(tempRoot, "package");
   const bundledExt = path.join(packageRoot, "extensions", "chromium-unpacked");
@@ -292,6 +298,15 @@ function runPluginSpec() {
         assert.ok(beforeLaunch, "before:browser:launch handler should be registered");
         assert.ok(config.env.PTK_EXTENSION_PATH.endsWith("plugin-prepared"));
         assert.ok(config.env.PTK_EXTENSION_FIREFOX_PATH.endsWith("plugin-prepared-firefox"));
+        for (const preparedPath of [config.env.PTK_EXTENSION_PATH, config.env.PTK_EXTENSION_FIREFOX_PATH]) {
+          const preparedConfig = JSON.parse(fs.readFileSync(path.join(preparedPath, "dev.local.json"), "utf8"));
+          assert.deepStrictEqual(preparedConfig.cypressControllerScope, {
+            version: 1,
+            namespace: "__cypress",
+            origins: ["https://qa.example.test", "https://api.example.test"],
+          });
+        }
+        assert.strictEqual(fs.existsSync(path.join(tempFirefoxExtDir, "dev.local.json")), false);
         assert.strictEqual(
           config.env.PTK_CYPRESS_ALLOWED_ORIGINS,
           "https://qa.example.test,https://api.example.test"

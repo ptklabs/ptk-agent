@@ -10,7 +10,7 @@
       "producer": "OWASP PTK Recorder",
       "file": "recordings/ptk-flow.json",
       "status": "accepted",
-      "sha256": "2f76ad60a7df2b741b9cfcb397f6472aa0165799d53566f30bcd661f88964a2a"
+      "sha256": "a5e8719705c6fb0004ddc94625e1c581f0b5c3cc893465c03f00c9b62e22d502"
     },
     {
       "id": "ptk-xml",
@@ -18,7 +18,7 @@
       "producer": "OWASP PTK Recorder",
       "file": "recordings/ptk-xml.rec",
       "status": "accepted",
-      "sha256": "a589a30014a7a349507a31b3b5913154e2515506529207383dbf95f61945a315"
+      "sha256": "bb2ec00c2d8d10670f58db46eb59f3f93449f423685d43e522ae69eea0827714"
     },
     {
       "id": "zap-zest",
@@ -26,7 +26,7 @@
       "producer": "ZAP by Checkmarx Recorder",
       "file": "recordings/zap-zest.zst",
       "status": "accepted",
-      "sha256": "26ab3acef275607b15d1a7818d950380760f8f6cd1836b01d35a3469ada57292"
+      "sha256": "baab30c66604a7f0df57af39d8fc721bd16dbc409a8e06cd97524e17dd997fde"
     },
     {
       "id": "chrome-recorder",
@@ -34,7 +34,7 @@
       "producer": "Chrome DevTools Recorder",
       "file": "recordings/chrome-recorder.json",
       "status": "accepted",
-      "sha256": "103a05852611cc07af4ddf8088fd3cc0cbb687877910a309a499205ceaf36cd4"
+      "sha256": "9c37561ec52f2dda894175ac454ab4b659affde50cd9e08521df89d6f94df807"
     },
     {
       "id": "katalon",
@@ -42,33 +42,17 @@
       "producer": "Katalon Recorder command model",
       "file": "recordings/katalon.xml",
       "status": "accepted",
-      "sha256": "43447318d6ac2bbb82ef4d32ac7a4aeb699c1436b2d9b0d647224b8cf9b056cd"
+      "sha256": "c5a0a0952b7b98921860b656111161f78092b0b095bfcd0d04ebd28638e4db65"
     },
-    {
-      "id": "katalon-selenium",
-      "format": "side",
-      "producer": "Katalon-derived Selenium IDE project",
-      "file": "recordings/katalon-selenium.side",
-      "status": "accepted",
-      "sha256": "c4513ace3770c637bc67506ed88fa09f5a966ae438e0fa2dbac8a3fdc0b357ec"
-    }
-  ],
-  "provenanceArtifacts": [
-    {
-      "id": "katalon-native",
-      "format": "krecorder",
-      "producer": "Katalon Recorder 7.1.0",
-      "file": "recordings/katalon.krecorder",
-      "status": "provenance-only",
-      "sha256": "e40dcf1dcedb3652e208efdcd56ed3febfe476d7d391a29076f718d58b3c8493"
-    }
-  ],
-  "deferredRecordings": [
     {
       "id": "selenium-ide-firefox",
       "format": "side",
       "producer": "Selenium IDE for Firefox",
-      "reason": "The Selenium IDE application is unavailable on the current macOS test host; a Firefox-native recording will be added later."
+      "file": "recordings/selenium.side",
+      "status": "accepted",
+      "sha256": "264c2231c863bfa9944f42ffd2001a79528dca8f6d211e22362a0bd786edfcd6"
     }
-  ]
+  ],
+  "provenanceArtifacts": [],
+  "deferredRecordings": []
 }

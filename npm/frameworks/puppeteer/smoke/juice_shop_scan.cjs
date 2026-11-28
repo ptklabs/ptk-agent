@@ -4,6 +4,15 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const helpers = require('../../../scripts/framework-smoke-helpers.cjs');
+
+const {
+  evaluateRequiredFindings,
+  logFindingGate,
+  missingRequirementDescriptions,
+  waitForProgressEvidence,
+  waitForRequiredFindingGate
+} = helpers;
 
 function loadPtkPuppeteer() {
   const packageRoot = process.env.PTK_PACKAGE_ROOT;
@@ -114,23 +123,6 @@ function findingsFromPayload(payload) {
   return [];
 }
 
-function evaluateFindingGate(findings) {
-  const count = findings.length;
-  return {
-    ok: count > 0,
-    totalFindings: count,
-    requirements: [
-      {
-        id: 'any_ptk_finding',
-        description: 'At least one PTK finding',
-        minimum: 1,
-        count,
-        ok: count > 0
-      }
-    ]
-  };
-}
-
 async function clickIfPresent(page, selectors) {
   for (const selector of selectors) {
     let element = null;
@@ -170,6 +162,18 @@ async function typeIfPresent(page, selectors, value) {
   return false;
 }
 
+async function clickRequired(page, selectors, label) {
+  if (!await clickIfPresent(page, selectors)) {
+    throw new Error(`Could not click required ${label}`);
+  }
+}
+
+async function typeRequired(page, selectors, value, label) {
+  if (!await typeIfPresent(page, selectors, value)) {
+    throw new Error(`Could not type into required ${label}`);
+  }
+}
+
 function withTimeout(promise, timeoutMs) {
   let timer = null;
   return Promise.race([
@@ -182,7 +186,13 @@ function withTimeout(promise, timeoutMs) {
   });
 }
 
-async function dismissOverlays(page) {
+async function dismissOverlays(page, initial = false) {
+  if (initial) {
+    const welcome = "button[aria-label='Close Welcome Banner']";
+    await page.waitForSelector(welcome, { visible: true, timeout: 15000 });
+    await clickRequired(page, [welcome], 'welcome close control');
+    await page.waitForSelector(welcome, { hidden: true, timeout: 15000 });
+  }
   await clickIfPresent(page, [
     "button[aria-label='Close Welcome Banner']",
     "button[aria-label='close Welcome Banner']",
@@ -196,56 +206,218 @@ async function dismissOverlays(page) {
   ]);
 }
 
+async function waitForLoginSuccess(page, timeoutMs = 15000) {
+  return page.waitForFunction(() => !location.hash.includes('/login')
+    && Boolean(localStorage.getItem('token')), { timeout: timeoutMs })
+    .then(() => true)
+    .catch(() => false);
+}
+
+async function waitForProfileControlActionable(page, selector, timeoutMs = 15000, label = 'Profile') {
+  try {
+    await page.waitForFunction(profileSelector => {
+      const element = document.querySelector(profileSelector);
+      if (!element) return false;
+      if (element.disabled || element.getAttribute?.('aria-disabled') === 'true') return false;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const style = getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') return false;
+      // A centre hit-test can pass while the Material menu is still scaling.
+      // Wait for this control's own/ancestor animations, never disable them.
+      for (let node = element; node; node = node.parentElement) {
+        if (node.getAnimations().some(animation => animation.pending || animation.playState === 'running')) return false;
+      }
+      const topmost = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return topmost === element || element.contains(topmost);
+    }, { timeout: timeoutMs }, selector);
+  } catch (error) {
+    const diagnostic = await page.evaluate(profileSelector => {
+      const summarize = element => element ? {
+        tag: element.tagName,
+        id: element.id || null,
+        classes: String(element.className || '').slice(0, 200),
+        ariaLabel: element.getAttribute?.('aria-label') || null
+      } : null;
+      const element = document.querySelector(profileSelector);
+      const rect = element?.getBoundingClientRect();
+      const topmost = rect
+        ? document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        : null;
+      return {
+        route: location.pathname + location.hash,
+        element: summarize(element),
+        topmost: summarize(topmost),
+        box: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null
+      };
+    }, selector).catch(() => ({ route: null, element: null, topmost: null, box: null }));
+    writeJsonArtifact(label === 'Profile' ? 'journey-profile-diagnostic.json' : 'journey-login-control-diagnostic.json', diagnostic);
+    throw new Error(`${label} control did not become actionable: ${JSON.stringify(diagnostic)}`);
+  }
+}
+
+async function runLoginFlow(page, config) {
+  const loginResponses = [];
+  const observeLogin = response => {
+    try {
+      const url = new URL(response.url());
+      if (url.origin === new URL(config.baseUrl).origin && url.pathname === '/rest/user/login') {
+        loginResponses.push({ method: response.request().method(), status: response.status() });
+      }
+    } catch (_) {}
+  };
+  page.on('response', observeLogin);
+  try {
+    await waitForProfileControlActionable(page, '#navbarAccount', 3000, 'Account');
+    await clickRequired(page, ['#navbarAccount'], 'account menu');
+    await waitForProfileControlActionable(page, '#navbarLoginButton', 3000, 'Login');
+    await clickRequired(page, ['#navbarLoginButton'], 'login menu item');
+    await page.waitForFunction(() => location.hash.includes('/login'), { timeout: 15000 });
+    await page.waitForSelector('#email, input#emailControl', { visible: true, timeout: 15000 });
+    await dismissOverlays(page);
+    await typeRequired(page, [
+      '#email',
+      'input#emailControl',
+      "input[formcontrolname='email']",
+      "input[type='email']"
+    ], config.loginEmail, 'email input');
+    await typeRequired(page, [
+      '#password',
+      'input#passwordControl',
+      "input[formcontrolname='password']",
+      "input[type='password']"
+    ], config.loginPassword, 'password input');
+    await clickRequired(page, [
+      '#loginButton',
+      'button#loginButton',
+      "button[type='submit']"
+    ], 'login submit button');
+    if (!await waitForLoginSuccess(page, 15000)) {
+      writeJsonArtifact('journey-login-diagnostic.json', {
+        loginResponses,
+        page: await page.evaluate(() => ({
+          route: location.pathname + location.hash,
+          authenticated: Boolean(localStorage.getItem('token')),
+          emailValid: document.querySelector('#email')?.validity?.valid,
+          passwordValid: document.querySelector('#password')?.validity?.valid,
+          submitDisabled: document.querySelector('#loginButton')?.disabled,
+          formError: document.querySelector('#login-form .error')?.textContent?.trim() || null
+        }))
+      });
+      throw new Error('Login did not complete. Verify PTK_LOGIN_EMAIL/PTK_LOGIN_PASSWORD or the Juice Shop fixture user setup.');
+    }
+  } finally {
+    page.off('response', observeLogin);
+  }
+}
+
+async function goHome(page) {
+  await clickRequired(page, [
+    'button[aria-label="Back to homepage"]',
+    "a[href='./#/']",
+    "a[href='/#/']",
+    '#navbarLogo'
+  ], 'home control');
+  await dismissOverlays(page);
+  await page.waitForSelector("button[aria-label='Add to Basket']", { visible: true, timeout: 15000 });
+}
+
+function isApplicationBasketResponse(response, baseUrl) {
+  const request = response.request();
+  const url = new URL(response.url());
+  return url.origin === new URL(baseUrl).origin && request.resourceType() === 'xhr'
+    && ((request.method() === 'POST' && /^\/api\/BasketItems\/?$/.test(url.pathname))
+      || (['GET', 'PUT'].includes(request.method()) && /^\/api\/BasketItems\/[^/]+$/.test(url.pathname)));
+}
+
+async function addProductsToBasket(page, config) {
+  const observed = [];
+  const observe = response => {
+    if (isApplicationBasketResponse(response, config.baseUrl)) {
+      observed.push({ method: response.request().method(), status: response.status() });
+    }
+  };
+  page.on('response', observe);
+  try {
+    for (const [index, method] of [[0, 'POST'], [0, 'PUT'], [1, 'POST']]) {
+      const buttons = await page.$$("button[aria-label='Add to Basket']");
+      if (buttons.length < 2) throw new Error('The visible journey requires two distinct products.');
+      const [response] = await Promise.all([
+        page.waitForResponse(response => isApplicationBasketResponse(response, config.baseUrl)
+          && response.request().method() === method, { timeout: 15000 }),
+        withTimeout(buttons[index].click(), 10000)
+      ]);
+      if (response.status() < 200 || response.status() >= 400) throw new Error(`Basket ${method} failed: ${response.status()}`);
+    }
+    const counts = Object.fromEntries(['POST', 'GET', 'PUT'].map(method => [method,
+      observed.filter(item => item.method === method && item.status >= 200 && item.status < 400).length]));
+    writeJsonArtifact('journey-basket-traffic.json', { counts, responses: observed });
+    if (counts.POST < 2 || counts.GET < 1 || counts.PUT < 1) throw new Error('Missing natural A → A → B basket traffic');
+  } finally {
+    page.off('response', observe);
+  }
+}
+
+async function assertBasketRows(page, expected) {
+  await page.waitForFunction(count => {
+    const rows = [...document.querySelectorAll('app-purchase-basket mat-row')]
+      .filter(row => row.getBoundingClientRect().width > 0 && row.getBoundingClientRect().height > 0);
+    const signatures = rows.map(row => String(row.innerText || '').replace(/\s+/g, ' ').trim());
+    return rows.length === count && signatures.every(Boolean) && new Set(signatures).size === count;
+  }, { timeout: 15000 }, expected);
+}
+
+async function visitBasketAndRemoveOne(page) {
+  await clickRequired(page, ['button[aria-label="Show the shopping cart"]'], 'basket control');
+  await assertBasketRows(page, 2);
+  await page.waitForSelector('app-purchase-basket .cdk-column-remove button', { visible: true, timeout: 15000 });
+  await clickRequired(page, [
+    'app-purchase-basket button[aria-label="Remove from Basket"]',
+    'app-purchase-basket .cdk-column-remove button',
+    'app-purchase-basket mat-cell.cdk-column-remove button',
+    'app-purchase-basket mat-row mat-cell:nth-of-type(5) button'
+  ], 'basket remove control');
+  await assertBasketRows(page, 1);
+}
+
+async function searchFor(page, config) {
+  await clickRequired(page, [
+    "button[aria-label='Search']",
+    '.mat-search_icon-search'
+  ], 'search button');
+  await typeRequired(page, [
+    'input#searchQuery',
+    '#searchQuery input',
+    "input[placeholder*='Search']",
+    "input[aria-label='Search']",
+    "input[type='search']"
+  ], config.searchTerm, 'search input');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => location.hash.includes('/search'), { timeout: 15000 });
+}
+
 async function runUserFlow(page, config) {
+  if (!config.loginEmail || !config.loginPassword || config.loginEmail === 'YOUR_USERNAME' || config.loginPassword === 'YOUR_PASSWORD') {
+    throw new Error('Prepared PTK_LOGIN_EMAIL/PTK_LOGIN_PASSWORD are required');
+  }
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(20000);
   await page.setViewport({ width: 1433, height: 990 });
-  await page.goto(`${config.baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 20000 });
-  await page.waitForSelector('.mat-grid-tile, .mat-search_icon-search', { timeout: 15000 }).catch(() => {});
-  await dismissOverlays(page);
-
-  await page.goto(`${config.baseUrl}/#/login`, { waitUntil: 'domcontentloaded', timeout: 20000 });
-  await page.waitForSelector('#email, input#emailControl', { timeout: 15000 }).catch(() => {});
-  await typeIfPresent(page, ['#email', 'input#emailControl'], config.loginEmail);
-  await typeIfPresent(page, ['#password', 'input#passwordControl'], config.loginPassword);
-  await clickIfPresent(page, ['#loginButton', 'button#loginButton']);
-  await sleep(3000);
-
-  await page.goto(`${config.baseUrl}/#/profile`, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {});
-  await sleep(1500);
-  await withTimeout(page.evaluate((root) => {
-    return Promise.allSettled([
-      fetch(`${root}/profile`, { credentials: 'include' }),
-      fetch(`${root}/rest/user/whoami`, { credentials: 'include' })
-    ]);
-  }, config.baseUrl), 3000).catch(() => {});
-
-  await page.goto(`${config.baseUrl}/#/search?q=${encodeURIComponent(config.searchTerm)}`, { waitUntil: 'domcontentloaded', timeout: 20000 });
-  await sleep(2000);
-}
-
-async function waitForProgress(ptk, requiredEngines, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  let last = null;
-  while (Date.now() < deadline) {
-    last = await ptk.getSessionProgress();
-    const gate = evaluateEngineGate(last, requiredEngines);
-    if (gate.missingEngines.length === 0) return last;
-    await sleep(2000);
-  }
-  return last || {};
-}
-
-async function waitForFindings(ptk, config) {
-  const deadline = Date.now() + config.requiredFindingsTimeoutMs;
-  let payload = await ptk.getFindings({ limit: config.findingsLimit });
-  let findings = findingsFromPayload(payload);
-  while (findings.length === 0 && Date.now() < deadline) {
-    await sleep(2000);
-    payload = await ptk.getFindings({ limit: config.findingsLimit });
-    findings = findingsFromPayload(payload);
-  }
-  return { payload, findings };
+  await dismissOverlays(page, true);
+  await runLoginFlow(page, config);
+  await clickRequired(page, ['#navbarAccount'], 'account menu');
+  const profileSelector = 'button[aria-label="Go to user profile"]';
+  await page.waitForSelector(profileSelector, { visible: true, timeout: 15000 });
+  await waitForProfileControlActionable(page, profileSelector, 15000);
+  await Promise.all([
+    page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 15000 }),
+    clickRequired(page, [profileSelector], 'profile control')
+  ]);
+  await page.waitForFunction(() => location.pathname === '/profile', { timeout: 15000 });
+  await goHome(page);
+  await addProductsToBasket(page, config);
+  await visitBasketAndRemoveOne(page);
+  await searchFor(page, config);
 }
 
 function readConfig() {
@@ -267,7 +439,8 @@ function readConfig() {
     searchTerm: env('PTK_SEARCH_TERM', 'test'),
     readyTimeoutMs: Number(env('PTK_READY_TIMEOUT_MS', '30000')),
     progressTimeoutMs: Number(env('PTK_PROGRESS_TIMEOUT_MS', '60000')),
-    requiredFindingsTimeoutMs: Number(env('PTK_REQUIRED_FINDINGS_TIMEOUT', '120')) * 1000,
+    minScanSeconds: Number(env('PTK_MIN_SCAN_SECONDS', '30')),
+    requiredFindingsTimeoutSeconds: Number(env('PTK_REQUIRED_FINDINGS_TIMEOUT', env('PTK_MAX_SCAN_SECONDS', '300'))),
     findingsLimit: Number(env('PTK_FINDINGS_LIMIT', '500'))
   };
 }
@@ -318,6 +491,7 @@ async function main() {
     });
 
     const startResult = await ptk.startSession(startOptions);
+    config.scanStartedAt = Date.now();
     writeJsonArtifact('session_start.json', {
       status: 'started',
       startedAt: isoNow(),
@@ -327,9 +501,9 @@ async function main() {
 
     await runUserFlow(page, config);
 
-    const progress = await waitForProgress(ptk, config.engines, config.progressTimeoutMs);
+    const preStopFindingsResult = await waitForRequiredFindingGate(ptk, config);
+    const progress = await waitForProgressEvidence(ptk, config.engines, config.progressTimeoutMs);
     const engineGate = evaluateEngineGate(progress, config.engines);
-    const preStopFindingsResult = await waitForFindings(ptk, config);
 
     writeJsonArtifact('progress-summary.json', progress);
     writeJsonArtifact('engine_gate.json', engineGate);
@@ -344,7 +518,7 @@ async function main() {
       ? { findings: stopResult.findings, truncated: stopResult.truncated === true }
       : preStopFindingsResult.payload;
     const finalFindings = findingsFromPayload(finalFindingPayload);
-    const findingGate = evaluateFindingGate(finalFindings);
+    const findingGate = evaluateRequiredFindings(finalFindings, config.engines);
 
     writeJsonArtifact('findings.json', finalFindingPayload);
     writeJsonArtifact('finding_gate.json', findingGate);
@@ -353,12 +527,15 @@ async function main() {
       response: stopResult
     });
     writeJsonArtifact('session_stats.json', stopResult.stats || (stopResult.summary && stopResult.summary.stats) || {});
+    logFindingGate(findingGate);
 
     let gateError = null;
     if (!engineGate.passed) {
       gateError = new Error(`Puppeteer engine gate failed: missing ${engineGate.missingEngines.join(', ')}`);
     } else if (!findingGate.ok) {
-      gateError = new Error('Puppeteer finding gate failed: no PTK findings observed');
+      gateError = new Error(
+        `Required Juice Shop findings were not all observed: ${missingRequirementDescriptions(findingGate).join(', ')}`
+      );
     }
 
     if (gateError) throw gateError;

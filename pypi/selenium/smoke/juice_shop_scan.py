@@ -4,7 +4,7 @@ import time
 from pathlib import Path
 
 from ptk_selenium import PTKConfig, PTKSessionError, PTKTimeoutError, ptk_session
-from selenium.common.exceptions import ElementClickInterceptedException, TimeoutException
+from selenium.common.exceptions import ElementClickInterceptedException, StaleElementReferenceException, TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
@@ -104,6 +104,26 @@ def finding_engine(finding: dict) -> str:
     return ""
 
 
+def assert_smoke_stop_duration(elapsed_ms):
+    if not isinstance(elapsed_ms, (int, float)) or not 0 <= elapsed_ms < 10000:
+        raise AssertionError("All-engine Stop exceeded 10 seconds or duration is unavailable")
+
+
+def live_sast_checkpoint(findings_payload, scan_started_at, checkpoint):
+    findings = findings_payload.get("findings", [])
+    actionable = []
+    for finding in findings:
+        if finding_engine(finding) != "SAST":
+            continue
+        kind = str(finding.get("findingKind") or (finding.get("evidence") or {}).get("sast", {}).get("findingKind") or (finding.get("metadata") or {}).get("findingKind") or "").lower()
+        if kind not in {"hint", "artifact"}:
+            actionable.append(finding)
+    gate = evaluate_required_findings(actionable)
+    required = [item for item in gate.get("requirements", []) if str(item.get("key", "")).startswith("sast_")]
+    return {"checkpoint": checkpoint, "observedAt": iso_now(), "elapsedMs": int((time.time() - scan_started_at) * 1000),
+            "sastFindingCount": len(actionable), "requiredSastSatisfied": bool(required) and all(item.get("ok") for item in required)}
+
+
 def evaluate_required_findings(findings) -> dict:
     matched = {
         "dast_sql_login": [],
@@ -187,6 +207,24 @@ def print_finding_gate(gate: dict):
         print(f"  [{status}] {item['description']}: {item['count']}/{item['minimum']}")
         for sample in item.get("samples", [])[:3]:
             print(f"    - {sample}")
+
+
+def build_semantic_findings_export(export_result: dict) -> dict:
+    findings = []
+    scans = export_result.get("scans", []) if isinstance(export_result, dict) else []
+    for descriptor in scans if isinstance(scans, list) else []:
+        if not isinstance(descriptor, dict):
+            continue
+        engine = str(descriptor.get("engine") or "").upper()
+        scan = descriptor.get("scan") if isinstance(descriptor.get("scan"), dict) else {}
+        for finding in scan.get("findings", []) if isinstance(scan.get("findings"), list) else []:
+            if isinstance(finding, dict):
+                findings.append({**finding, "engine": str(finding.get("engine") or engine).upper()})
+    return {
+        "schemaVersion": 1,
+        "source": "native-scan-exports",
+        "findings": findings,
+    }
 
 
 def iso_now() -> str:
@@ -486,325 +524,188 @@ def click_if_present(driver, selector):
 
 def dismiss_overlays(driver):
     for selector in [
-        ".cdk-overlay-backdrop.cdk-overlay-backdrop-showing",
         "button[aria-label='Close Welcome Banner']",
         "a.cc-btn.cc-dismiss",
         "button[aria-label='Close Dialog']",
     ]:
         click_if_present(driver, selector)
 
+    # Only normal dismissal controls: backdrop/Escape can close Welcome without
+    # invoking closeWelcome(), which records its durable dismissal cookie.
+
+
+def _pointer_receiver_rect(current, element):
     try:
-        driver.find_element(By.TAG_NAME, "body").send_keys(Keys.ESCAPE)
-    except Exception:
+        if element is not None and element.is_displayed() and element.is_enabled():
+            return current.execute_script("""
+                        const element = arguments[0];
+                        const rects = element.getClientRects();
+                        if (!rects.length) return null;
+                        const rect = rects[0];
+                        const left = Math.max(0, Math.min(rect.x, rect.x + rect.width));
+                        const top = Math.max(0, Math.min(rect.y, rect.y + rect.height));
+                        const right = Math.min(innerWidth, Math.max(rect.x, rect.x + rect.width));
+                        const bottom = Math.min(innerHeight, Math.max(rect.y, rect.y + rect.height));
+                        if (right <= left || bottom <= top) return null;
+                        const hit = document.elementFromPoint(Math.floor((left + right) / 2), Math.floor((top + bottom) / 2));
+                        return hit && (hit === element || element.contains(hit)) ? [left, top, right, bottom] : null;
+            """, element)
+    except StaleElementReferenceException:
         pass
+    return None
+
+
+def _stable_pointer_receiver():
+    previous = None
+
+    def pointer_ready(current, elements):
+        nonlocal previous
+        admitted = []
+        for element in elements:
+            rect = _pointer_receiver_rect(current, element)
+            if rect is not None:
+                admitted.append((element, rect))
+        candidate = admitted[0] if admitted else None
+        settled = candidate is not None and previous == candidate
+        previous = candidate
+        return candidate[0] if settled else False
+
+    return pointer_ready
+
+
+def _wait_pointer_target(driver, wait, selectors):
+    ready = _stable_pointer_receiver()
+
+    def pointer_ready(current):
+        candidates = []
+        for selector in selectors:
+            for element in current.find_elements(By.CSS_SELECTOR, selector):
+                if element not in candidates:
+                    candidates.append(element)
+        return ready(current, candidates)
+
+    return wait.until(pointer_ready)
 
 
 def click_required(driver, wait, selectors, label):
-    selector = first_visible_selector(driver, selectors)
-    if not selector:
-        raise RuntimeError(f"Could not locate {label}. Tried: {selectors}")
 
-    last_error = None
-    for _ in range(3):
-        try:
-            wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector))).click()
-            return
-        except (ElementClickInterceptedException, TimeoutException) as err:
-            last_error = err
-            dismiss_overlays(driver)
-            time.sleep(0.4)
-
-    element = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, selector)))
-    try:
-        driver.execute_script("arguments[0].click();", element)
-    except Exception:
-        raise RuntimeError(f"Failed to click {label}: {last_error}")
-
+    # One existing wait budget; never retry a dispatched native click.
+    _wait_pointer_target(driver, wait, selectors).click()
 
 def type_required(driver, wait, selectors, value, label):
-    selector = first_visible_selector(driver, selectors)
-    if not selector:
-        raise RuntimeError(f"Could not locate {label}. Tried: {selectors}")
-
-    field = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
+    field = _wait_pointer_target(driver, wait, selectors)
     field.click()
     field.clear()
     field.send_keys(value)
 
 
 def type_into_search(driver, wait, text):
-    click_if_present(driver, ".mat-search_icon-search")
-    click_if_present(driver, "#searchQuery")
-
-    candidates = [
-        "#searchQuery input",
-        "app-mat-search-bar input",
-        "input[id^='mat-input-']",
-        "input[placeholder*='Search']",
-        "input[aria-label='Search']",
-        "input[type='search']",
-    ]
-
-    last_error = None
-    for selector in candidates:
-        elements = driver.find_elements(By.CSS_SELECTOR, selector)
-        if not elements:
-            continue
-
-        field = elements[0]
-        try:
-            try:
-                field = wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, selector)))
-            except Exception:
-                pass
-
-            try:
-                driver.execute_script("arguments[0].scrollIntoView({block:'center'});", field)
-            except Exception:
-                pass
-
-            try:
-                field.click()
-            except Exception:
-                driver.execute_script("arguments[0].focus();", field)
-            try:
-                field.clear()
-            except Exception:
-                pass
-
-            try:
-                field.send_keys(text)
-                field.send_keys(Keys.ENTER)
-            except Exception:
-                driver.execute_script(
-                    """
-                    const el = arguments[0];
-                    const value = arguments[1];
-                    el.focus();
-                    el.value = "";
-                    el.dispatchEvent(new Event("input", { bubbles: true }));
-                    el.value = value;
-                    el.dispatchEvent(new Event("input", { bubbles: true }));
-                    el.dispatchEvent(new Event("change", { bubbles: true }));
-                    const opts = { key: "Enter", code: "Enter", which: 13, keyCode: 13, bubbles: true };
-                    el.dispatchEvent(new KeyboardEvent("keydown", opts));
-                    el.dispatchEvent(new KeyboardEvent("keypress", opts));
-                    el.dispatchEvent(new KeyboardEvent("keyup", opts));
-                    """,
-                    field,
-                    text,
-                )
-            return
-        except Exception as err:
-            last_error = err
-            click_if_present(driver, ".mat-search_icon-search")
-            click_if_present(driver, "#searchQuery")
-            time.sleep(0.3)
-
-    if last_error:
-        raise RuntimeError(f"Could not type into search input: {last_error}")
-    raise RuntimeError("Could not locate a search input element")
-
+    click_required(driver, wait, ["button[aria-label='Search']", ".mat-search_icon-search"], "search control")
+    type_required(driver, wait, ["input#searchQuery", "#searchQuery input", "input[type='search']"], text, "search input")
+    driver.switch_to.active_element.send_keys(Keys.ENTER)
 
 def run_login_flow(driver, wait, email, password, base_url=None):
-    if base_url:
-        driver.get(f"{base_url}/#/login")
-    else:
-        click_required(
-            driver,
-            wait,
-            [
-                "#navbarAccount",
-                "button[aria-label='Show/hide account menu']",
-                "#navbarAccount > .mdc-button__label > span",
-                "button[aria-label*='Account']",
-            ],
-            "account menu button",
-        )
-
-        wait.until(
-            EC.presence_of_element_located(
-                (By.CSS_SELECTOR, ".mat-mdc-menu-panel, .mat-menu-panel, #navbarLoginButton")
-            )
-        )
-
-        click_required(
-            driver,
-            wait,
-            [
-                "#navbarLoginButton",
-                "button[aria-label='Go to login page']",
-                ".mat-mdc-menu-panel #navbarLoginButton",
-                ".mat-menu-panel #navbarLoginButton",
-            ],
-            "login menu item",
-        )
-
-    wait.until(lambda d: "login" in d.current_url)
-
-    type_required(
-        driver,
-        wait,
-        ["#email", "input#emailControl", "input[formcontrolname='email']", "input[type='email']"],
-        email,
-        "email input",
-    )
-
-    type_required(
-        driver,
-        wait,
-        ["#password", "input#passwordControl", "input[formcontrolname='password']", "input[type='password']"],
-        password,
-        "password input",
-    )
-
-    click_required(
-        driver,
-        wait,
-        ["#loginButton", "button#loginButton", "button[type='submit']"],
-        "login submit button",
-    )
-    wait.until(lambda d: "login" not in d.current_url.lower())
-
+    click_required(driver, wait, ["#navbarAccount", "button[aria-label='Show/hide account menu']"], "account menu")
+    click_required(driver, wait, ["a[aria-label='Go to login page']", "#navbarLoginButton"], "login link")
+    type_required(driver, wait, ["#email", "input[type='email']"], email, "email input")
+    type_required(driver, wait, ["#password", "input[type='password']"], password, "password input")
+    click_required(driver, wait, ["#loginButton", "button[type='submit']"], "login submit")
+    wait.until(lambda current: "login" not in current.current_url.lower())
 
 def open_profile_page(driver, wait, base_url=None):
-    if base_url:
-        driver.get(f"{base_url}/#/profile")
-    else:
-        click_required(
-            driver,
-            wait,
-            [
-                "#navbarAccount",
-                "button[aria-label='Show/hide account menu']",
-                "#navbarAccount > .mdc-button__label > span",
-                "button[aria-label*='Account']",
-            ],
-            "account menu button",
-        )
-        click_required(
-            driver,
-            wait,
-            [
-                "button[aria-label='Go to user profile']",
-                "#navbarUser",
-                "button[id='navbarUser']",
-                ".mat-mdc-menu-panel #navbarUser",
-                ".mat-menu-panel #navbarUser",
-            ],
-            "profile menu item",
-        )
-    wait.until(lambda d: "profile" in d.current_url.lower())
-
-
-def exercise_jwt_cookie_surface(driver, base_url):
-    result = driver.execute_async_script(
-        """
-        const done = arguments[arguments.length - 1];
-        const baseUrl = arguments[0].replace(/\\/$/, "");
-        Promise.all([
-            fetch(`${baseUrl}/rest/user/whoami`, { credentials: "include" }).catch(e => ({ error: e.message })),
-            fetch(`${baseUrl}/profile`, { credentials: "include" }).catch(e => ({ error: e.message }))
-        ])
-            .then(responses => done({ ok: true, statuses: responses.map(r => r.status || 0) }))
-            .catch(error => done({ ok: false, error: error.message || String(error) }));
-        """,
-        base_url,
-    )
-    print(f"JWT cookie surface exercised: {result}")
+    click_required(driver, wait, ["#navbarAccount", "button[aria-label='Show/hide account menu']"], "account menu")
+    click_required(driver, wait, ["a[aria-label='Go to user profile']", "button[aria-label='Go to user profile']", "#navbarUser"], "profile link")
+    wait.until(lambda current: "profile" in current.current_url.lower())
 
 
 def go_home(driver, wait, base_url):
-    driver.get(f"{base_url}/#/")
-    wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, ".mat-grid-tile")))
-
+    click_required(driver, wait, ["button[aria-label='Back to homepage']", "#navbarLogo", "a[href='./#/']", "a[href='/#/']"], "Juice Shop logo")
+    wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "button[aria-label='Add to Basket']")))
+    dismiss_overlays(driver)
 
 def add_products_to_basket(driver, wait, count=3):
-    wait.until(EC.presence_of_all_elements_located((By.CSS_SELECTOR, "button[aria-label='Add to Basket']")))
-    buttons = [b for b in driver.find_elements(By.CSS_SELECTOR, "button[aria-label='Add to Basket']") if b.is_displayed()]
-    if len(buttons) < count:
-        raise RuntimeError(f"Expected at least {count} add-to-basket buttons, found {len(buttons)}")
+    if count != 3:
+        raise RuntimeError("Canonical smoke requires exactly the A → A → B actions")
+    selector = "button[aria-label='Add to Basket']"
+    counter_selector = "button[aria-label='Show the shopping cart'] .fa-layers-counter"
+    step = 0
+    awaiting_ack = False
+    ready = _stable_pointer_receiver()
+    welcome_closed = False
 
-    for idx in range(count):
-        button = buttons[idx]
+    def acknowledged(current):
+        nonlocal step, awaiting_ack, welcome_closed
+        # Welcome config can finish after card presence on this new document.
+        # Close its actual UI control once, never its backdrop or the A click.
+        if step == 0:
+            try:
+                welcome = []
+                for item in current.find_elements(By.CSS_SELECTOR, "button[aria-label='Close Welcome Banner']"):
+                    try:
+                        if item.is_displayed():
+                            welcome.append(item)
+                    except StaleElementReferenceException:
+                        continue
+            except StaleElementReferenceException:
+                return False
+            if welcome:
+                welcome_target = ready(current, welcome) if not welcome_closed else False
+                if not welcome_target:
+                    return False
+                welcome_target.click()
+                welcome_closed = True
+                return False
         try:
-            button.click()
-        except Exception:
-            driver.execute_script("arguments[0].click();", button)
-        time.sleep(0.2)
+            counters = [item for item in current.find_elements(By.CSS_SELECTOR, counter_selector) if item.is_displayed()]
+            if len(counters) != 1:
+                return False
+            text = counters[0].text.strip()
+            if not text.isascii() or not text.isdecimal():
+                return False
+            observed = int(text)
+            expected = step
+            if observed > expected:
+                raise RuntimeError("Canonical basket acknowledgement is out of sequence")
+            if observed != expected:
+                return False
+            if awaiting_ack:
+                print(f"Canonical basket acknowledgement: step={step} cartCount={observed}")
+                awaiting_ack = False
+                if step == 3:
+                    return True
+            buttons = current.find_elements(By.CSS_SELECTOR, selector)
+            if len(buttons) < 2:
+                return False
+            button = buttons[(0, 0, 1)[step]]
+            if not ready(current, [button]):
+                return False
+        except StaleElementReferenceException:
+            return False
+        # Keep the native click outside the transient DOM-read exception guard.
+        button.click()
+        step += 1
+        awaiting_ack = True
+        return False
 
+    # The complete A/A/B sequence shares the original helper's single wait.
+    wait.until(acknowledged)
 
 def open_basket_page(driver, wait, base_url):
-    driver.get(f"{base_url}/#/basket")
-    wait.until(
-        EC.presence_of_element_located((By.CSS_SELECTOR, "app-purchase-basket mat-row, app-purchase-basket mat-table"))
-    )
-
-
-def clear_basket(driver, wait, base_url):
-    open_basket_page(driver, wait, base_url)
-    for _ in range(40):
-        removed = driver.execute_script(
-            """
-            const trashIcon = document.querySelector("app-purchase-basket svg[data-icon='trash-alt'], app-purchase-basket i.fa-trash-alt");
-            if (!trashIcon) return false;
-            const button = trashIcon.closest("button");
-            if (!button) return false;
-            button.click();
-            return true;
-            """
-        )
-        if not removed:
-            break
-        time.sleep(0.25)
-
-    go_home(driver, wait, base_url)
+    click_required(driver, wait, ["button[aria-label='Show the shopping cart']", "button[aria-label='Show cart']", "a[href*='/basket']"], "basket control")
+    wait.until(lambda current: "/basket" in current.current_url)
+    wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "app-purchase-basket mat-row")))
 
 
 def remove_one_item_from_basket(driver, wait):
-    for _ in range(30):
-        clicked_selector = driver.execute_script(
-            """
-            const trashIcon = document.querySelector("app-purchase-basket svg[data-icon='trash-alt'], app-purchase-basket i.fa-trash-alt");
-            if (trashIcon) {
-              const button = trashIcon.closest("button");
-              if (button) {
-                button.click();
-                return "app-purchase-basket svg[data-icon='trash-alt']";
-              }
-            }
+    click_required(driver, wait, ["app-purchase-basket button[aria-label='Remove from Basket']", "app-purchase-basket .cdk-column-remove button", "app-purchase-basket mat-cell.cdk-column-remove button"], "basket remove control")
 
-            const selectors = [
-              "app-purchase-basket .cdk-column-remove button",
-              "app-purchase-basket mat-cell.cdk-column-remove button",
-              "app-purchase-basket mat-row mat-cell:nth-of-type(5) button",
-              "app-purchase-basket button[aria-label='Remove from Basket']",
-            ];
-            for (const selector of selectors) {
-              const el = document.querySelector(selector);
-              if (el) {
-                el.click();
-                return selector;
-              }
-            }
-            const firstRow = document.querySelector("app-purchase-basket mat-row");
-            if (firstRow) {
-              const buttons = firstRow.querySelectorAll("button");
-              if (buttons.length > 0) {
-                buttons[buttons.length - 1].click();
-                return "app-purchase-basket mat-row:last-button";
-              }
-            }
-            return null;
-            """
-        )
-        if clicked_selector:
-            time.sleep(0.5)
-            return
-        time.sleep(0.5)
 
-    raise RuntimeError("Could not locate remove item button in basket")
-
+def assert_basket_rows(driver, wait, expected):
+    def verified(current):
+        rows = [row for row in current.find_elements(By.CSS_SELECTOR, "app-purchase-basket mat-row") if row.is_displayed()]
+        signatures = [" ".join(row.text.split()) for row in rows]
+        return len(rows) == expected and all(signatures) and len(set(signatures)) == expected
+    wait.until(verified)
 
 def test_juice_shop_search():
     base_url = os.getenv("JUICE_SHOP_URL", "http://localhost:3001")
@@ -866,12 +767,14 @@ def test_juice_shop_search():
 
         run_login_flow(driver, wait, login_email, login_password, base_url)
         open_profile_page(driver, wait, base_url)
-        exercise_jwt_cookie_surface(driver, base_url)
+        write_json_artifact(config, "sast-journey-checkpoint.json", live_sast_checkpoint(
+            ptk.get_findings(limit=findings_limit, timeout=60), scan_started_at, "profile-before-home"))
         go_home(driver, wait, base_url)
-        clear_basket(driver, wait, base_url)
         add_products_to_basket(driver, wait, count=3)
         open_basket_page(driver, wait, base_url)
+        assert_basket_rows(driver, wait, 2)
         remove_one_item_from_basket(driver, wait)
+        assert_basket_rows(driver, wait, 1)
         type_into_search(driver, wait, search_term)
         wait.until(lambda d: "search" in d.current_url.lower())
 
@@ -900,6 +803,8 @@ def test_juice_shop_search():
         write_json_artifact(config, "findings.json", findings_payload)
         write_json_artifact(config, "finding_gate.json", finding_gate)
         print_finding_gate(finding_gate)
+        live_sast = live_sast_checkpoint(findings_payload, scan_started_at, "before-stop")
+        write_json_artifact(config, "sast-pre-stop-checkpoint.json", live_sast)
         try:
             progress_summary = ptk.get_session_progress(timeout=10)
         except Exception as err:
@@ -920,6 +825,7 @@ def test_juice_shop_search():
                 timeout=stop_timeout,
                 immediate_analysis=config.immediate_analysis,
             )
+            stop_elapsed_ms = int((time.time() - stop_started) * 1000)
             write_json_artifact(
                 config,
                 "scan_stop.json",
@@ -927,10 +833,25 @@ def test_juice_shop_search():
                     "requestedImmediateAnalysis": config.immediate_analysis,
                     "stopSucceeded": bool(result.get("ok", True)),
                     "stopResponse": result,
-                    "elapsedMs": int((time.time() - stop_started) * 1000),
+                    "elapsedMs": stop_elapsed_ms,
                 },
             )
             write_json_artifact(config, "session_stats.json", result.get("summary", result))
+            assert_smoke_stop_duration(stop_elapsed_ms)
+
+            native_exports = ptk.export_scan_payload(
+                engine="ALL",
+                include_bodies=True,
+                include_evidence=True,
+                max_export_bytes=int(os.getenv("PTK_COVERAGE_MAX_EXPORT_BYTES", str(25 * 1024 * 1024))),
+                timeout=int(os.getenv("PTK_COVERAGE_EXPORT_TIMEOUT", "60")),
+            )
+            write_json_artifact(config, "native-exports.json", native_exports)
+            write_json_artifact(
+                config,
+                "findings-semantic.json",
+                build_semantic_findings_export(native_exports),
+            )
 
             print("=" * 50)
             print("Session completed!")
@@ -938,6 +859,8 @@ def test_juice_shop_search():
             assert result.get("ok", True)
             if require_findings and not finding_gate.get("ok"):
                 raise AssertionError("Required Juice Shop findings were not all observed")
+            if require_findings and "SAST" in required_engines(config) and not live_sast["requiredSastSatisfied"]:
+                raise AssertionError("Required SAST findings were absent before Stop; final-only findings cannot satisfy this gate")
             write_framework_run_artifact(config, base_url, started_at, "passed")
 
         except PTKTimeoutError as e:

@@ -39,6 +39,7 @@ export interface PtkScanOptions {
   };
   stop?: {
     wait?: boolean;
+    stopTimeoutMs?: number;
     immediateAnalysis?: boolean;
   };
   collect?: {

@@ -118,7 +118,6 @@ class FirefoxLauncher(BrowserLauncher):
         if self.profile_dir:
             if self.install_mode == "temporary" and self.extension_xpi_path:
                 startup_profile = FirefoxProfile(self.profile_dir)
-                startup_profile.add_extension(self.extension_xpi_path)
                 options.profile = startup_profile
             else:
                 options.add_argument("-profile")
@@ -151,4 +150,22 @@ class FirefoxLauncher(BrowserLauncher):
     def launch(self) -> webdriver.Firefox:
         """Launch Firefox and optionally install extension as temporary addon."""
         options = self.build_options()
-        return webdriver.Firefox(options=options)
+        driver = webdriver.Firefox(options=options)
+        if self.install_mode == "temporary":
+            try:
+                # Profile staging is not a native temporary installation. The
+                # existing WebDriver API must acknowledge the selected addon
+                # before this driver can be returned for target navigation.
+                addon_id = driver.install_addon(
+                    os.path.abspath(os.path.expanduser(self.extension_xpi_path)),
+                    temporary=True,
+                )
+                if not isinstance(addon_id, str) or not addon_id.strip():
+                    raise RuntimeError("Firefox temporary addon installation was not acknowledged")
+            except Exception:
+                try:
+                    driver.quit()
+                except Exception:
+                    pass
+                raise
+        return driver

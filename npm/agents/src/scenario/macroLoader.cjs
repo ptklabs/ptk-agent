@@ -131,9 +131,13 @@ function runtimeValues(flow, importedSecrets = {}, env = process.env) {
 
 function macroScenarioStep(step) {
   const requestedTimeout = Number(step.timeoutMs || 0);
-  const defaultTimeout = step.type === 'navigate' || step.type === 'waitForNavigation'
-    ? 30000
-    : Math.max(5000, Number(step.durationMs || 0) + 1000);
+  const durationMs = Number(step.durationMs || 0);
+  const actionTimeout = step.type === 'navigate' || step.type === 'waitForNavigation' ? 30000 : 5000;
+  // durationMs is a recorded post-action pause, not part of the action allowance.
+  // Explicit deadlines remain whole-step limits; the total cap still applies.
+  const defaultTimeout = step.type === 'delay'
+    ? Math.max(5000, durationMs + 1000)
+    : actionTimeout + durationMs;
   const timeoutMs = Math.max(1, Math.min(60000, requestedTimeout > 0 ? requestedTimeout : defaultTimeout));
   return {
     id: `macro:${step.id}`,

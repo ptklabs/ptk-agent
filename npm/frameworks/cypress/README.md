@@ -282,7 +282,12 @@ docker run -d -p 3001:3000 bkimminich/juice-shop
 
 For Chromium-family browsers and Firefox, the wrapper lets `setupPtkCypress()` create a browser-specific run-local extension copy before launching Cypress. `PTK_PROFILE_DIR` remains an optional Firefox-only override.
 
-The example mirrors the Playwright and Selenium Juice Shop lifecycle: setup PTK in `before`, run the user flow in `it`, collect findings and enforce the Cypress finding gate in `after`, then stop the PTK session. It writes `session_start.json`, `findings.json`, `finding_gate.json`, `engine_gate.json`, `progress-summary.json`, `scan_stop.json`, `session_stats.json`, `framework-run.json`, and `browser-launch.json` under `PTK_ARTIFACTS_DIR` or `.ptk/artifacts/cypress-juice-shop`.
+The packaged example starts PTK in `before`, runs a short search in `it`, then waits for Stop and collects final findings and stats in `after`. It writes redacted `example/report.json` and `example/findings.json` under `PTK_ARTIFACTS_DIR` (default `.ptk/artifacts/cypress-juice-shop`). This short example does not enforce the release smoke finding baseline; a successful Cypress test is not a vulnerability-coverage claim. Inspect summary counts without showing raw target evidence on camera:
+
+```bash
+jq '{ok,sessionStopped,status,engines,findings,errors}' \
+  .ptk/artifacts/cypress-juice-shop/example/report.json
+```
 
 Set `PTK_IMMEDIATE_ANALYSIS=0` when you want to defer stop-time analysis until import/load/recompute in PTK. `PTK_PROFILE_DIR` is supported only for Firefox profile mode; do not set it for Chromium-family Cypress rows.
 

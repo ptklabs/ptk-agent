@@ -1,0 +1,11 @@
+{
+  "version": "ptk-scenario-v3",
+  "steps": [
+    {
+      "id": "login",
+      "type": "auth",
+      "verification": { "kind": "dom", "selector": "#identity", "identity": "username" },
+      "success": { "authState": "authenticated" }
+    }
+  ]
+}

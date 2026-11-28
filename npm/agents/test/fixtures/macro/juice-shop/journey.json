@@ -8,9 +8,10 @@
     "email": "ptk@test.com"
   },
   "statePreparation": {
-    "createAccountIfMissing": true,
+    "createAccountIfMissing": false,
     "clearCookiesAndBrowserStorage": true,
-    "clearBasketBeforeRecording": true
+    "clearBasketBeforeRecording": true,
+    "clearBasketBeforeEachMeasuredRunThroughUI": true
   },
   "inputs": {
     "searchTerm": "test"
@@ -69,6 +70,11 @@
       "target": "First Add to Basket control"
     },
     {
+      "id": "add-product-one-again",
+      "action": "click",
+      "target": "First Add to Basket control again; observe GET and PUT /api/BasketItems/{id}"
+    },
+    {
       "id": "add-product-two",
       "action": "click",
       "target": "Second Add to Basket control"
@@ -82,11 +88,6 @@
       "id": "remove-product",
       "action": "click",
       "target": "First basket row remove control"
-    },
-    {
-      "id": "return-home-for-search",
-      "action": "click",
-      "target": "Juice Shop logo"
     },
     {
       "id": "open-search",
@@ -103,13 +104,14 @@
   "expected": {
     "authenticated": true,
     "profileVisited": true,
-    "productsAdded": 2,
+    "productsAdded": 3,
+    "distinctProductsAdded": 2,
     "productsRemoved": 1,
     "searchTerm": "test",
     "finalUrlContains": "/#/search?q=test"
   },
   "comparisonBaseline": {
     "implementation": "ptk-agent/npm/frameworks/playwright/smoke/juice_shop_scan.mjs",
-    "note": "The existing smoke prepares the same account and state but uses direct navigation for Profile, Home, and Basket. Macro fixtures use visible UI controls to exercise the browser journey."
+    "note": "The existing account is supplied by the tester. A separate no-extension profile clears the basket through the UI before every measured run; no synthetic target requests qualify the journey."
   }
 }

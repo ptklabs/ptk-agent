@@ -6,6 +6,8 @@ const {
   REQUIRED_CAPABILITIES,
   VALID_ENGINES,
   createPtkBridge,
+  isConfirmedPhysicalPartialStop,
+  isConfirmedWaitedStop,
   normalizeEngines,
   sleep,
   validateCapabilities,
@@ -306,21 +308,30 @@ async function withPtkScan(page, scanOptions = {}, runJourney) {
           findingsLimit: scanOptions.findingsLimit
         });
       }
+      const waitForStop = scanOptions.stop?.wait === true;
       try {
         result.lifecycleStatus = journeyError ? 'stopping_after_failure' : 'stopping';
         result.stop = await bridge.endSession({
           ...(scanOptions.stop || {}),
           sessionId: result.session.sessionId,
-          wait: Boolean(scanOptions.stop && scanOptions.stop.wait === true),
+          wait: waitForStop,
           immediateAnalysis: scanOptions.stop && scanOptions.stop.immediateAnalysis
         });
+        if (waitForStop && !isConfirmedWaitedStop(result.stop, result.session.sessionId)) {
+          throw new PtkBridgeError('PTK Stop did not confirm the requested session', 'PTK_STOP_UNCONFIRMED');
+        }
         result.sessionStopped = true;
         result.lifecycleStatus = journeyError ? 'stopped_after_failure' : 'stopped';
       } catch (error) {
         result.stopError = normalizeError(error);
+        if (waitForStop && error?.code === 'PTK_STOP_FAILED'
+          && isConfirmedPhysicalPartialStop(error.details, result.session.sessionId)) {
+          result.stop = error.details;
+          result.sessionStopped = true;
+        }
         result.lifecycleStatus = 'failed';
       }
-      const shouldCollectAfterStop = Boolean((scanOptions.stop && scanOptions.stop.wait === true) || (scanOptions.collect && scanOptions.collect.afterStop === true));
+      const shouldCollectAfterStop = waitForStop ? result.sessionStopped : scanOptions.collect?.afterStop === true;
       if (shouldCollectAfterStop) {
         const collection = collectOptionsForArtifactMode(scanOptions.collect || {}, artifactMode);
         result.afterStop = await collectPtkResults(bridge, result.session, {

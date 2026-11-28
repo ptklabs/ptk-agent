@@ -34,6 +34,7 @@ const BRIDGE_METHOD_GROUPS = Object.freeze({
 });
 
 function withTimeout(promise, timeoutMs, label) {
+  if (!Number.isFinite(Number(timeoutMs)) || Number(timeoutMs) <= 0) return Promise.resolve(promise);
   let timer;
   return Promise.race([
     Promise.resolve(promise).finally(() => clearTimeout(timer)),
@@ -324,8 +325,14 @@ async function resolveRetrievalPlan(page, plan = {}, options = {}) {
   if (!isRetrievalPlan(plan)) {
     return { ok: true, resolved: false, export: plan, reason: 'inline_export' };
   }
-  const retrievalDeadlineMs = options.retrievalDeadlineMs || (Date.now() + retrievalTimeoutMs(options));
+  const configuredRetrievalTimeoutMs = retrievalTimeoutMs(options);
+  const retrievalDeadlineMs = Number.isFinite(Number(options.retrievalDeadlineMs)) && Number(options.retrievalDeadlineMs) > 0
+    ? Number(options.retrievalDeadlineMs)
+    : configuredRetrievalTimeoutMs > 0 ? Date.now() + configuredRetrievalTimeoutMs : null;
   const scans = Array.isArray(plan.scans) ? plan.scans : [];
+  if (scans.length === 0) {
+    return { ok: false, resolved: false, export: plan, reason: 'empty_retrieval_plan' };
+  }
   const sizeCheck = exportTooLarge(scans, options);
   if (sizeCheck.tooLarge) {
     return {
@@ -339,7 +346,7 @@ async function resolveRetrievalPlan(page, plan = {}, options = {}) {
   const resolvedScans = [];
   const failures = [];
   for (const scan of scans) {
-    if (Date.now() >= retrievalDeadlineMs) {
+    if (retrievalDeadlineMs !== null && Date.now() >= retrievalDeadlineMs) {
       failures.push({
         engine: scan && scan.engine || null,
         exportId: scan && scan.exportId || null,
@@ -375,8 +382,10 @@ async function resolveRetrievalPlan(page, plan = {}, options = {}) {
 }
 
 function retrievalTimeoutMs(options = {}) {
-  const configured = Number(options.retrievalTimeoutMs || options.exportRetrievalTimeoutMs || options.timeoutMs);
+  const explicit = options.retrievalTimeoutMs ?? options.exportRetrievalTimeoutMs ?? options.timeoutMs;
+  const configured = Number(explicit);
   if (Number.isFinite(configured) && configured > 0) return Math.max(1, configured);
+  if (explicit !== undefined && explicit !== null && configured === 0) return 0;
   return DEFAULT_BRIDGE_TIMEOUT_MS;
 }
 
@@ -654,7 +663,10 @@ async function waitForPtkAutomationEnabled(page, options = {}) {
 
 async function invokeBridgeMethod(page, methodNames, args = [], options = {}) {
   const names = methodNamesFor(methodNames).filter(Boolean);
-  const timeoutMs = Number(options.timeoutMs || DEFAULT_BRIDGE_TIMEOUT_MS);
+  const configuredTimeoutMs = options.timeoutMs;
+  const timeoutMs = configuredTimeoutMs === undefined || configuredTimeoutMs === null
+    ? DEFAULT_BRIDGE_TIMEOUT_MS
+    : Number(configuredTimeoutMs);
   if (!page || typeof page.evaluate !== 'function') return { ok: false, called: false, reason: 'no_page' };
   if (!names.length) return { ok: false, called: false, reason: 'no_methods_requested' };
   try {
@@ -864,6 +876,31 @@ async function stopPtkScan(page, options = {}) {
   };
 }
 
+function drainStatusRejection(value, expectedSessionId) {
+  const status = typeof value?.status === 'string' ? value.status.trim().toLowerCase() : '';
+  if (!status || status === 'unknown' || status === 'none' || !value?.sessionId) {
+    return 'ptk_engine_status_unavailable';
+  }
+  if (!expectedSessionId || value.sessionId !== expectedSessionId) {
+    return 'ptk_status_session_mismatch';
+  }
+  const engines = value.engines ?? {};
+  if (typeof engines !== 'object' || Array.isArray(engines)) {
+    return 'ptk_engine_status_unavailable';
+  }
+  const reportedEngines = Object.values(engines);
+  if (!reportedEngines.length) {
+    return ['completed', 'complete', 'done', 'idle', 'stopped'].includes(status)
+      ? null
+      : 'ptk_engine_status_unavailable';
+  }
+  if (!reportedEngines.every(engine => [engine?.status, engine?.phase].some(state =>
+    typeof state === 'string' && state.trim() && !/^(unknown|none)$/i.test(state.trim())))) {
+    return 'ptk_engine_status_unavailable';
+  }
+  return null;
+}
+
 async function readPtkStatus(page, options = {}) {
   const bridge = options.bridge && options.bridge.available ? options.bridge : await detectPtkBridge(page, options);
   if (!bridge.available) return { available: false, ok: false, bridge, status: null, reason: bridge.reason };
@@ -886,32 +923,36 @@ async function readPtkStatus(page, options = {}) {
           timeoutMs: Math.max(1, Number(options.lowLevelTimeoutMs || Math.min(Number(options.timeoutMs) || DEFAULT_BRIDGE_TIMEOUT_MS, 4000)))
         }
       : options;
-    const candidateInvocation = await invokeBridgeMethod(page, 'status', [statusOptions], {
+    let candidateInvocation = await invokeBridgeMethod(page, 'status', [statusOptions], {
       ...sourceOptions,
       source,
       preferredSource: source
     });
     if (candidateInvocation && candidateInvocation.ok && candidateInvocation.called && bridgeValueOk(candidateInvocation.value)) {
-      invocation = isFallback
-        ? {
-            ...candidateInvocation,
-            fallbackFrom: firstFailure && (firstFailure.source || primarySource),
-            fallbackReason: bridgeFailureReason(firstFailure, 'primary_status_unavailable')
-          }
-        : candidateInvocation;
-      break;
+      const rejection = options.requireSessionStatus === true
+        ? drainStatusRejection(candidateInvocation.value, statusOptions.sessionId)
+        : null;
+      if (!rejection) {
+        invocation = isFallback ? {
+          ...candidateInvocation,
+          fallbackFrom: firstFailure && (firstFailure.source || primarySource),
+          fallbackReason: firstFailure?.statusRejection || bridgeFailureReason(firstFailure, 'primary_status_unavailable')
+        } : candidateInvocation;
+        break;
+      }
+      candidateInvocation = { ...candidateInvocation, ok: false, statusRejection: rejection };
     }
     if (!firstFailure) firstFailure = candidateInvocation;
     invocation = candidateInvocation;
   }
-  const ok = Boolean(invocation.ok && invocation.called && bridgeValueOk(invocation.value));
+  const ok = Boolean(invocation?.ok && invocation.called && bridgeValueOk(invocation.value));
   return {
     available: true,
     ok,
     bridge,
     status: ok ? invocation.value : null,
     invocation,
-    reason: ok ? 'status_read' : bridgeFailureReason(invocation, 'status_unavailable')
+    reason: ok ? 'status_read' : invocation?.statusRejection || bridgeFailureReason(invocation, 'status_unavailable')
   };
 }
 

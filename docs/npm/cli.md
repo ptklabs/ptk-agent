@@ -39,8 +39,9 @@ not which PTK engines run:
 | `--macro-file` and `--scenario` | Notice → macro only; scenario and crawler are skipped. |
 | `--macro-file` and `--agent-mode` | Notice → macro only; Agent/LLM is skipped. |
 | All three | Two notices → macro only; scenario, crawler, and Agent/LLM are skipped. |
+| `--auth-macro-file` plus `--auth-verification-file` | Login macro → verification → scenario (if supplied) → crawler → optional Agent/LLM. |
 
-Journey conflicts are non-fatal. PTK reports each skipped input to stderr
+Exclusive-macro precedence notices are non-fatal. PTK reports each skipped input to stderr
 before browser launch, records the effective decision in
 `execution-plan.json`, and continues with macro-only execution. The command's
 final exit code still reflects normal input validation, browser/scan outcome,
@@ -48,6 +49,10 @@ finding thresholds, and required-engine policies; the precedence notice itself
 does not make the command fail.
 See [scenario-guided scans](scenarios.md#choose-one-journey-model) for the full
 combination matrix.
+
+Authentication macros cannot be combined with exclusive `--macro-file`;
+that combination is rejected. Engines start before login, and failed required
+authentication verification blocks further exploration.
 
 Common options:
 
@@ -57,6 +62,9 @@ Common options:
 | `--scenario <path>` | Markdown or JSON scenario file. |
 | `--macro-file <path>` | Replay a PTK Flow, XML, Zest, Selenium IDE, or Chrome Recorder macro as the only browser journey while the selected engines run. |
 | `--macro-format <id>` | Override macro format detection: `ptk-flow`, `xml`, `zest`, `side`, or `chrome-recorder`. |
+| `--auth-macro-file <path>` | Replay login, verify authentication, then continue exploration. Requires `--auth-verification-file`; cannot combine with `--macro-file`. |
+| `--auth-macro-format <id>` | Login recording format: `auto`, `ptk-flow`, `json`, `xml`, `zest`, `side`, or `chrome-recorder`. |
+| `--auth-verification-file <path>` | Required DOM or HTTP authentication-verification JSON for the login macro. |
 | `--scenario-continue-on-failure` | Continue crawl after scenario failure while artifacting the failure. |
 | `--username <value>` | Username for auth/profile workflows. Prefer env vars in CI. |
 | `--username-env <name>` | Read username from an environment variable. |
@@ -74,16 +82,16 @@ Common options:
 | `--max-forms-per-route <n>` | Maximum safe form submissions per route. |
 | `--max-observation-ms <ms>` | Browser observation window. |
 | `--route-hints-file <path>` | Seed crawl with same-origin routes/API surfaces. |
-| `--browser <name>` | `chromium`, `chrome`, `edge`, or `firefox`. |
+| `--browser <name>` | `chromium`, `chrome`, or `edge` for standalone scans. The CLI accepts `firefox` in configuration but does not currently load the packaged XPI; see the limitation below. |
 | `--headed`, `--headless` | Browser visibility mode. |
 | `--profile-dir <path>` | Persistent browser profile directory. |
 | `--browser-launch-timeout-ms <ms>` | Browser startup timeout. Default is `30000`. Use `60000` on slow first launches. |
 | `--ptk-extension-dir <dir>` | Explicit unpacked PTK extension directory. |
-| `--allow-missing-ptk` | Do not fail validity when PTK bridge/export is missing. |
 | `--require-ptk-bridge` | Mark run invalid if PTK bridge is missing. |
 | `--require-ptk-findings-export` | Mark run invalid if findings export is unavailable. |
 | `--ptk-drain-mode <mode>` | `off`, `brief`, `until-idle`, or `until-complete`. |
 | `--ptk-drain-timeout-ms <ms>` | PTK drain timeout. |
+| `--ptk-export-timeout-ms <ms>` | Optional native export operation timeout. The default `0` waits without a time limit. |
 | `--wait-for-ptk-complete` | Alias for completion-oriented drain mode. |
 | `--require-ptk-attack-completion` | Fail when PTK planned attacks are incomplete/cancelled. |
 | `--defer-analysis` | Skip immediate post-stop analysis. Import/load the scan in PTK and recompute later. |
@@ -144,7 +152,9 @@ npx ptk-scan https://target.example \
   --output-dir .ptk/artifacts/scenario
 ```
 
-Credential flags do not automatically submit login forms during a plain crawl. They provide values for scenario/auth/form steps. Use `--scenario` for authenticated flows.
+Credential flags do not automatically submit login forms during a plain crawl.
+Use a login scenario or an [authentication macro](authenticated-scans.md#authentication-macro).
+Macro secrets use their own `PTK_MACRO_SECRET_<NAME>` environment names.
 
 Macro replay can drive an existing recorded journey while PTK Auto runs DAST, IAST, SAST, and SCA:
 

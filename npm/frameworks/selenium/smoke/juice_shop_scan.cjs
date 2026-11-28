@@ -65,6 +65,7 @@ function readConfig() {
     policyCode: env('PTK_POLICY_CODE'),
     extensionPath: extensionPath ? path.resolve(extensionPath) : null,
     extensionXpiPath: extensionXpiPath ? path.resolve(extensionXpiPath) : null,
+    installFirefoxAddonAfterLaunch: browser === 'firefox' && process.env.PTK_RELEASE_TEST_MODE !== 'package',
     profileDir: path.resolve(profileDir),
     executablePath: env('PTK_SELENIUM_EXECUTABLE_PATH') || env('PTK_EXECUTABLE_PATH') || (browser === 'firefox' ? env('PTK_FIREFOX_BINARY') : env('PTK_CHROME_BINARY')),
     headless: toBoolean(env('PTK_HEADLESS'), false),
@@ -114,7 +115,6 @@ async function launchDriver(config) {
     }
     const options = new firefox.Options()
       .setProfile(config.profileDir)
-      .addExtensions(config.extensionXpiPath)
       .addArguments('-no-remote')
       .setPreference('browser.shell.checkDefaultBrowser', false)
       .setPreference('browser.startup.homepage_override.mstone', 'ignore')
@@ -124,9 +124,13 @@ async function launchDriver(config) {
       .setPreference('extensions.enabledScopes', 15)
       .setPreference('extensions.webextensions.restrictedDomains', '')
       .setPreference('xpinstall.signatures.required', false)
+    if (!config.installFirefoxAddonAfterLaunch) options.addExtensions(config.extensionXpiPath)
     if (config.executablePath) options.setBinary(config.executablePath)
     if (config.headless) options.addArguments('-headless')
     const driver = await new Builder().forBrowser('firefox').setFirefoxOptions(options).build()
+    if (config.installFirefoxAddonAfterLaunch) {
+      await driver.installAddon(config.extensionXpiPath, true)
+    }
     await driver.manage().setTimeouts({
       implicit: 0,
       pageLoad: Number(env('PTK_SELENIUM_PAGELOAD_TIMEOUT_MS', '45000')),
@@ -134,7 +138,7 @@ async function launchDriver(config) {
     })
     return {
       driver,
-      launchArgs: ['prelaunch-profile-extension', '-no-remote', ...(config.headless ? ['-headless'] : [])]
+      launchArgs: [config.installFirefoxAddonAfterLaunch ? 'postlaunch-temporary-addon' : 'prelaunch-profile-extension', '-no-remote', ...(config.headless ? ['-headless'] : [])]
     }
   }
 
@@ -240,7 +244,6 @@ async function typeRequired(driver, selectors, value, label) {
 
 async function dismissOverlays(driver) {
   await clickIfPresent(driver, [
-    '.cdk-overlay-backdrop.cdk-overlay-backdrop-showing',
     "button[aria-label='Close Welcome Banner']",
     "button[aria-label='close Welcome Banner']",
     "button[aria-label='Close Dialog']",
@@ -254,53 +257,6 @@ async function dismissOverlays(driver) {
   ]);
 }
 
-async function executeAsync(driver, script, arg) {
-  return driver.executeAsyncScript(`
-    const done = arguments[arguments.length - 1];
-    const arg = arguments[0];
-    Promise.resolve()
-      .then(() => (${script})(arg))
-      .then((value) => done({ ok: true, value }))
-      .catch((error) => done({
-        ok: false,
-        error: error && error.message ? error.message : String(error)
-      }));
-  `, arg).then((result) => {
-    if (result && result.ok === false) throw new Error(result.error || 'executeAsync failed');
-    return result ? result.value : result;
-  });
-}
-
-async function ensureSmokeUser(driver, config) {
-  requireSmokeCredentials(config);
-  await driver.get(`${config.baseUrl}/`);
-  const status = await executeAsync(driver, async ({ root, email, password }) => {
-    const response = await fetch(`${root}/api/Users/`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        email,
-        password,
-        passwordRepeat: password,
-        securityQuestion: {
-          id: 2,
-          question: "Mother's maiden name?"
-        },
-        securityAnswer: 'ptk'
-      })
-    });
-    return response.status;
-  }, {
-    root: config.baseUrl,
-    email: config.loginEmail,
-    password: config.loginPassword
-  });
-  if (![200, 201, 400, 409].includes(Number(status))) {
-    throw new Error(`Could not prepare Juice Shop smoke user. Status: ${status}`);
-  }
-  console.log(`Smoke user fixture status: ${status}`);
-}
-
 async function clearSiteState(driver, config) {
   await driver.get(`${config.baseUrl}/`);
   await driver.manage().deleteAllCookies().catch(() => {});
@@ -309,32 +265,28 @@ async function clearSiteState(driver, config) {
 
 async function waitForLoginSuccess(driver, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
-  const profileSelectors = [
-    "[aria-label='Go to user profile']",
-    "a[aria-label='Go to user profile']",
-    "button[aria-label='Go to user profile']",
-    '#navbarUser',
-    "button[id='navbarUser']"
-  ];
   while (Date.now() < deadline) {
     const url = await driver.getCurrentUrl();
-    if (!url.toLowerCase().includes('login')) return true;
-    await clickIfPresent(driver, [
-      '#navbarAccount',
-      "button[aria-label='Show/hide account menu']",
-      "button[aria-label*='Account']"
-    ]);
-    for (const selector of profileSelectors) {
-      if ((await displayedElements(driver, selector)).length > 0) return true;
-    }
+    const authenticated = await driver.executeScript("return Boolean(localStorage.getItem('token'))");
+    // Observation must not toggle Account: the canonical journey opens it
+    // once after authentication, and an extra click changes the menu state.
+    if (!url.toLowerCase().includes('login') && authenticated === true) return true;
     await driver.sleep(500);
   }
   return false;
 }
 
 async function runLoginFlow(driver, config) {
-  await driver.get(`${config.baseUrl}/#/login`);
   await dismissOverlays(driver);
+  await clickRequired(driver, [
+    '#navbarAccount',
+    "button[aria-label='Show/hide account menu']"
+  ], 'account menu');
+  await clickRequired(driver, [
+    '#navbarLoginButton',
+    "a[aria-label='Go to login page']",
+    "a[href*='/login']"
+  ], 'login link');
   await typeRequired(driver, [
     '#email',
     'input#emailControl',
@@ -356,22 +308,16 @@ async function runLoginFlow(driver, config) {
   if (!await waitForLoginSuccess(driver, 15000)) {
     throw new Error('Login did not complete. Verify PTK_LOGIN_EMAIL/PTK_LOGIN_PASSWORD or the Juice Shop fixture user setup.');
   }
+  await driver.wait(async () => driver.executeScript("return Boolean(localStorage.getItem('token'))"), 15000);
 }
 
-async function exerciseJwtCookieSurface(driver, config) {
-  const statuses = await executeAsync(driver, async (root) => {
-    const results = await Promise.allSettled([
-      fetch(`${root}/rest/user/whoami`, { credentials: 'include' }),
-      fetch(`${root}/profile`, { credentials: 'include' })
-    ]);
-    return results.map((result) => result.status === 'fulfilled' ? result.value.status : 0);
-  }, config.baseUrl).catch(() => []);
-  console.log(`JWT cookie surface exercised: ${statuses.join(', ')}`);
-}
-
-async function goHome(driver, config) {
-  await driver.get(`${config.baseUrl}/#/`);
-  await dismissOverlays(driver);
+async function goHome(driver) {
+  await clickRequired(driver, [
+    "button[aria-label='Back to homepage']",
+    '#navbarLogo',
+    "a[href='./#/']",
+    "a[href='/#/']"
+  ], 'Juice Shop logo');
   await waitForAnyDisplayed(driver, [
     "button[aria-label='Add to Basket']",
     '.mat-grid-tile',
@@ -379,130 +325,81 @@ async function goHome(driver, config) {
   ], 15000);
 }
 
-async function clearBasket(driver, config) {
-  await driver.get(`${config.baseUrl}/#/basket`);
-  for (let index = 0; index < 40; index += 1) {
-    const removed = await driver.executeScript(`
-      const selectors = [
-        'app-purchase-basket svg[data-icon="trash-alt"]',
-        'app-purchase-basket i.fa-trash-alt',
-        'app-purchase-basket .cdk-column-remove button',
-        'app-purchase-basket mat-cell.cdk-column-remove button',
-        'app-purchase-basket button[aria-label="Remove from Basket"]'
-      ];
-      for (const selector of selectors) {
-        const element = document.querySelector(selector);
-        if (!element) continue;
-        const button = selector.includes('trash-alt') ? element.closest('button') : element;
-        if (button) {
-          button.click();
-          return true;
-        }
-      }
-      return false;
-    `).catch(() => false);
-    if (!removed) break;
-    await driver.sleep(300);
-  }
-  await goHome(driver, config);
-}
-
-async function addProductsToBasket(driver, count) {
+async function addProductsToBasket(driver) {
   await dismissOverlays(driver);
-  for (let index = 0; index < count; index += 1) {
+  for (const index of [0, 0, 1]) {
     const buttons = await waitForAnyDisplayed(driver, ["button[aria-label='Add to Basket']"], 15000);
     if (buttons.length <= index) {
       throw new Error(`Could not locate Add to Basket button ${index + 1}`);
     }
-    try {
-      await buttons[index].click();
-    } catch (_) {
-      await dismissOverlays(driver);
-      await driver.executeScript('arguments[0].click();', buttons[index]);
-    }
-    await driver.sleep(300);
+    await buttons[index].click();
+    await driver.sleep(750);
   }
 }
 
-async function removeOneItemFromBasket(driver, config) {
-  await driver.get(`${config.baseUrl}/#/basket`);
-  for (let index = 0; index < 30; index += 1) {
-    const clicked = await driver.executeScript(`
-      const selectors = [
-        'app-purchase-basket svg[data-icon="trash-alt"]',
-        'app-purchase-basket i.fa-trash-alt',
-        'app-purchase-basket .cdk-column-remove button',
-        'app-purchase-basket mat-cell.cdk-column-remove button',
-        'app-purchase-basket mat-row mat-cell:nth-of-type(5) button',
-        'app-purchase-basket button[aria-label="Remove from Basket"]'
-      ];
-      for (const selector of selectors) {
-        const element = document.querySelector(selector);
-        if (!element) continue;
-        const button = selector.includes('trash-alt') ? element.closest('button') : element;
-        if (button) {
-          button.click();
-          return true;
-        }
-      }
-      const firstRow = document.querySelector('app-purchase-basket mat-row');
-      if (firstRow) {
-        const rowButtons = firstRow.querySelectorAll('button');
-        const button = rowButtons[rowButtons.length - 1];
-        if (button) {
-          button.click();
-          return true;
-        }
-      }
-      return false;
-    `).catch(() => false);
-    if (clicked) return;
-    await driver.sleep(500);
-  }
-  throw new Error('Could not locate remove item button in basket');
+async function removeOneItemFromBasket(driver) {
+  await clickRequired(driver, [
+    "button[aria-label='Show the shopping cart']",
+    "button[aria-label='Show cart']",
+    "a[href*='/basket']"
+  ], 'basket control');
+  await driver.wait(async () => (await driver.getCurrentUrl()).includes('#/basket'), 15000);
+  await driver.wait(async () => driver.executeScript(`
+    const rows = [...document.querySelectorAll('app-purchase-basket mat-row')];
+    const names = rows.map(row => row.innerText.trim()).filter(Boolean);
+    return rows.length === 2 && names.length === 2 && names[0] !== names[1];
+  `), 15000);
+  await clickRequired(driver, [
+    'app-purchase-basket button[aria-label="Remove from Basket"]',
+    'app-purchase-basket .cdk-column-remove button',
+    'app-purchase-basket mat-cell.cdk-column-remove button',
+    'app-purchase-basket mat-row mat-cell:nth-of-type(5) button'
+  ], 'basket remove control');
+  await driver.wait(async () => driver.executeScript(
+    "return document.querySelectorAll('app-purchase-basket mat-row').length === 1"
+  ), 15000);
 }
 
 async function searchFor(driver, config) {
-  await goHome(driver, config);
-  try {
-    await clickRequired(driver, [
-      "button[aria-label='Search']",
-      '.mat-search_icon-search',
-      "button[aria-label*='Search']"
-    ], 'search button');
-    await typeRequired(driver, [
-      'input#searchQuery',
-      '#searchQuery input',
-      "input[id^='mat-input-']",
-      "input[placeholder*='Search']",
-      "input[aria-label='Search']",
-      "input[type='search']"
-    ], config.searchTerm, 'search input');
-    await driver.actions().sendKeys(Key.ENTER).perform();
-  } catch (error) {
-    console.log(`Search control fallback: ${error.message}`);
-    await driver.get(`${config.baseUrl}/#/search?q=${encodeURIComponent(config.searchTerm)}`);
-  }
-  await driver.sleep(1500);
+  await clickRequired(driver, [
+    "button[aria-label='Search']",
+    '.mat-search_icon-search',
+    "button[aria-label*='Search']"
+  ], 'search button');
+  await typeRequired(driver, [
+    'input#searchQuery',
+    '#searchQuery input',
+    "input[id^='mat-input-']",
+    "input[placeholder*='Search']",
+    "input[aria-label='Search']",
+    "input[type='search']"
+  ], config.searchTerm, 'search input');
+  await driver.actions().sendKeys(Key.ENTER).perform();
+  await driver.wait(async () => {
+    const url = await driver.getCurrentUrl();
+    return url.includes('/search') && url.includes(config.searchTerm);
+  }, 15000);
 }
 
 async function runUserFlow(driver, config) {
-  await clearSiteState(driver, config);
-  await ensureSmokeUser(driver, config);
-  await goHome(driver, config);
   await runLoginFlow(driver, config);
-  await driver.get(`${config.baseUrl}/#/profile`);
-  await driver.sleep(1000);
-  await exerciseJwtCookieSurface(driver, config);
-  await goHome(driver, config);
-  await clearBasket(driver, config);
-  await addProductsToBasket(driver, 2);
-  await removeOneItemFromBasket(driver, config);
+  const accountMenu = await waitForAnyDisplayed(driver, [
+    '#navbarAccount',
+    "button[aria-label='Show/hide account menu']"
+  ], 15000);
+  if (!accountMenu.length) throw new Error('Authenticated account menu did not become visible after login');
+  await clickRequired(driver, ['#navbarAccount', "button[aria-label='Show/hide account menu']"], 'authenticated account menu');
+  await clickRequired(driver, ["a[aria-label='Go to user profile']", "button[aria-label='Go to user profile']", '#navbarUser'], 'profile link');
+  await driver.wait(async () => (await driver.getCurrentUrl()).includes('/profile'), 15000);
+  await goHome(driver);
+  await addProductsToBasket(driver);
+  await removeOneItemFromBasket(driver);
   await searchFor(driver, config);
 }
 
 async function main() {
   const config = readConfig();
+  requireSmokeCredentials(config);
   const { createSeleniumPtkBridge } = loadPtkSelenium();
   let driver = null;
   let status = 'failed';
@@ -522,7 +419,9 @@ async function main() {
       headless: config.headless,
       extensionPath: config.extensionPath,
       extensionXpiPath: config.extensionXpiPath,
-      profileMode: config.browser === 'firefox' ? 'prelaunch-profile-extension' : 'user-data-dir',
+      profileMode: config.browser === 'firefox'
+        ? config.installFirefoxAddonAfterLaunch ? 'postlaunch-temporary-addon' : 'prelaunch-profile-extension'
+        : 'user-data-dir',
       profileDir: config.profileDir,
       launchArgs: launched.launchArgs,
       targetUrl: config.baseUrl
@@ -533,7 +432,8 @@ async function main() {
       engines: config.engines,
       policyCode: config.policyCode
     };
-    await driver.get(`${config.baseUrl}/`);
+    await clearSiteState(driver, config);
+    await driver.navigate().refresh();
     const ptk = createSeleniumPtkBridge(driver);
     const bridgeInfo = await ptk.waitReady({
       timeoutMs: config.readyTimeoutMs,

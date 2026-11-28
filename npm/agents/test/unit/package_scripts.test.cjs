@@ -418,7 +418,7 @@ test('Selenium package smoke resolves Firefox through the packaged extension API
   );
 });
 
-test('Selenium Firefox smoke installs the signed XPI before browser startup', () => {
+test('Selenium Firefox smoke preserves signed package prelaunch and installs source XPI after startup', () => {
   const runnerPath = path.resolve(
     __dirname,
     '../../../frameworks/selenium/smoke/juice_shop_scan.cjs'
@@ -429,8 +429,11 @@ test('Selenium Firefox smoke installs the signed XPI before browser startup', ()
 
   assert.ok(prelaunchInstall >= 0, 'Firefox options must include the signed XPI');
   assert.ok(browserBuild > prelaunchInstall, 'the XPI must be configured before Firefox starts');
-  assert.doesNotMatch(runner, /driver\.installAddon\(/);
-  assert.match(runner, /profileMode: config\.browser === 'firefox' \? 'prelaunch-profile-extension'/);
+  assert.match(runner, /installFirefoxAddonAfterLaunch: browser === 'firefox' && process\.env\.PTK_RELEASE_TEST_MODE !== 'package'/);
+  const postlaunchInstall = runner.indexOf('await driver.installAddon(config.extensionXpiPath, true)');
+  assert.ok(postlaunchInstall > browserBuild, 'the exact source XPI must be installed after Firefox starts');
+  assert.match(runner, /postlaunch-temporary-addon/);
+  assert.match(runner, /prelaunch-profile-extension/);
 });
 
 test('public Selenium Firefox guidance uses the signed XPI without a fixed UUID', () => {

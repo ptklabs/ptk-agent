@@ -1,0 +1,6 @@
+{
+  "version": "ptk-scenario-v2",
+  "steps": [
+    { "id": "login", "type": "auth", "success": { "confirmationVisible": true } }
+  ]
+}

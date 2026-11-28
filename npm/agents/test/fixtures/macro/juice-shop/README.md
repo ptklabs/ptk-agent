@@ -1,7 +1,7 @@
 # Juice Shop macro release fixtures
 
-This directory is the source of truth for the authenticated OWASP Juice Shop
-journey used by PTK macro import, replay, and macro-guided scan release tests.
+This directory mirrors the authenticated OWASP Juice Shop fixtures from
+`pentestkit/test/fixtures/macro/juice-shop`, which is the source of truth.
 
 The journey is defined in `journey.json`. Every recording must represent that
 same browser journey. `fixture-set.json` records the producer, format, expected
@@ -15,27 +15,22 @@ Accepted recordings live in `recordings/`:
 - `ptk-xml.rec` - XML export from the same PTK recording.
 - `zap-zest.zst` - Zest recording produced by the ZAP recorder.
 - `chrome-recorder.json` - Chrome DevTools Recorder export.
-- `katalon.krecorder` - the native Katalon Recorder 7.1.0 recording retained
-  as producer provenance. PTK does not currently import this HTML-table format.
-- `katalon.xml` - supported Katalon/Selenese XML generated losslessly from the
-  recorded Katalon command model.
-- `katalon-selenium.side` - supported Selenium IDE project generated from the
-  same recorded Katalon command model.
+- `katalon.xml` - supported Katalon/Selenese XML, with the unsupported initial
+  `chrome://newtab/` navigation removed from the accepted fixture.
+- `selenium.side` - copy of the Firefox Selenium IDE recording with a repaired
+  second product-A click. Selenium IDE failed to save the new run, so this is
+  not a newly saved native recording.
 
-Katalon Recorder 7.1.0 can import Selenium IDE projects but does not expose a
-`.side` export in its current UI. The `.side` fixture is therefore explicitly
-Katalon-derived rather than represented as a native Katalon export.
+The earlier Katalon-derived `.side` file is retained as historical fixture data,
+not a required release-matrix row.
 
-Accepted external recordings retain their producer-native commands and also
-carry narrowly scoped release repairs: stable semantic locator alternatives,
-explicitly optional onboarding dismissals (including after the profile page's
-full return navigation), and a recorded startup-settle step where the producer
-does not retain human think time. The immutable native Katalon `.krecorder`
-remains the provenance artifact for auditing those acceptance changes.
+The five updated producer recordings and one repaired SIDE fixture cover the
+same login, profile, product A → A → B, basket removal and search sequence.
+Search starts directly from the basket after removal. Historic Katalon and
+Selenium files not listed in `fixture-set.json` are not release-matrix rows.
 
-The Selenium IDE application recording is intentionally deferred. When a
-working Firefox Selenium IDE recorder is available, its recording can be added
-as a separate fixture without replacing the Katalon-generated `.side` file.
+The six required recordings and their hashes must match the pentestkit fixture
+inventory before replay qualification.
 
 ## Credentials and sanitisation
 

@@ -24,3 +24,6 @@ test-results/
 *.key
 __pycache__/
 *.egg-info/
+
+# Local Codex workspace instructions
+/AGENTS.md

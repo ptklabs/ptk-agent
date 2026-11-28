@@ -49,11 +49,12 @@ function help(cliName) {
     '  --require-ptk-findings-export Mark run invalid when findings/export is unavailable.',
     '  --ptk-drain-mode <mode> off, brief, until-idle, or until-complete.',
     '  --ptk-drain-timeout-ms <ms> Explicit PTK drain timeout.',
+    '  --ptk-export-timeout-ms <ms> Native export timeout; default 0 waits without a time limit.',
     '  --wait-for-ptk-complete Alias for --ptk-drain-mode until-complete with a bounded default timeout.',
     '  --require-ptk-attack-completion Fail when PTK planned tasks are incomplete or cancelled.',
     '  --agent-mode <mode>  off, mock, manager, provider, or browser.',
     '  --agent-provider <name> Provider name, e.g. opencode or codex.',
-    '  --agent-model <name> Provider model, e.g. opencode/big-pickle or gpt-5.3-codex-spark.',
+    '  --agent-model <name> Provider model; Codex defaults to the installed CLI account model.',
     '  --max-agent-turns <n> Agent turns. Default: 3.',
     '  --max-provider-ms <ms> Provider choice budget.',
     '  --max-steps-per-turn <n> Agent tool steps per turn. Default: 1.',
@@ -75,7 +76,7 @@ function help(cliName) {
 async function run(argv, context) {
   const { options, positionals } = parseArgs(argv, {
     booleans: ['help', 'dry-run', 'quiet', 'verbose', 'include-secrets', 'scenario-continue-on-failure', 'allow-missing-ptk', 'require-ptk-bridge', 'require-ptk-findings-export', 'wait-for-ptk-complete', 'require-ptk-attack-completion', 'memory-reset', 'headed', 'headless', 'aggressive', 'allow-destructive-actions', 'require-agent-success'],
-    strings: ['config', 'output-dir', 'url', 'scenario', 'macro-file', 'macro-format', 'crawl-depth', 'route-hints-file', 'username', 'username-env', 'password', 'password-env', 'profile-file', 'crawl-data', 'persona', 'memory-mode', 'memory-storage', 'browser', 'chrome-binary', 'edge-binary', 'firefox-xpi', 'profile-dir', 'browser-launch-timeout-ms', 'ptk-extension-dir', 'ptk-drain-mode', 'ptk-drain-timeout-ms', 'agent-mode', 'agent-provider', 'agent-model', 'max-agent-turns', 'max-provider-ms', 'max-steps-per-turn', 'agent-risk-mode']
+    strings: ['auth-macro-file', 'auth-macro-format', 'auth-verification-file', 'config', 'output-dir', 'url', 'scenario', 'macro-file', 'macro-format', 'crawl-depth', 'route-hints-file', 'username', 'username-env', 'password', 'password-env', 'profile-file', 'crawl-data', 'persona', 'memory-mode', 'memory-storage', 'browser', 'chrome-binary', 'edge-binary', 'firefox-xpi', 'profile-dir', 'browser-launch-timeout-ms', 'ptk-extension-dir', 'ptk-drain-mode', 'ptk-drain-timeout-ms', 'ptk-export-timeout-ms', 'agent-mode', 'agent-provider', 'agent-model', 'max-agent-turns', 'max-provider-ms', 'max-steps-per-turn', 'agent-risk-mode']
   });
 
   if (options.help) {

@@ -1,0 +1,9 @@
+{
+  "version": "ptk-scenario-v4",
+  "steps": [{
+    "id": "login", "type": "auth", "timeoutMs": 500,
+    "stages": [{"id": "credentials", "surface": {"kind": "main"}, "form": "#login", "bindings": [], "postcondition": {"selector": "#signed-in"}}],
+    "verification": {"kind": "dom", "selector": "#identity", "equals": "fixture"},
+    "success": {"authState": "authenticated"}
+  }]
+}

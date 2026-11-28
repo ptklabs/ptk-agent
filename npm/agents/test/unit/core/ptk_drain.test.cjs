@@ -27,7 +27,7 @@ const ptkBridge = require('../../../src/browser/ptkBridge.cjs');
 test('PTK export timeout uses PTK export budget, not crawler route budget', () => {
   const timeoutMs = ptkExportOperationTimeoutMs({
     crawler: { maxRouteMs: 2500 },
-    ptk: { exportDrainMs: 10000 }
+    ptk: { exportTimeoutMs: 10000, exportDrainMs: 30000 }
   });
 
   assert.equal(timeoutMs, 10000);
@@ -39,16 +39,16 @@ test('PTK export timeout defaults to a full evidence export budget', () => {
     ptk: {}
   });
 
-  assert.equal(timeoutMs, 30000);
+  assert.equal(timeoutMs, 0);
 });
 
-test('PTK export timeout caps unusually large export budgets', () => {
+test('PTK export timeout supports an explicit finite operation budget', () => {
   const timeoutMs = ptkExportOperationTimeoutMs({
     crawler: { maxRouteMs: 2500 },
-    ptk: { exportDrainMs: 120000 }
+    ptk: { exportTimeoutMs: 120000, exportDrainMs: 10000 }
   });
 
-  assert.equal(timeoutMs, 60000);
+  assert.equal(timeoutMs, 120000);
 });
 
 test('PTK explicit drain uses a bounded status-read budget separate from total drain time', () => {
@@ -632,6 +632,39 @@ test('PTK drain status reader falls back to a same-context status page when curr
   assert.equal(calls[1].target, statusPage);
 });
 
+test('unavailable exact-session progress tries recovery without accepting another tab', async () => {
+  const statusPage = {
+    async goto() {},
+    async close() {}
+  };
+  let primaryReads = 0;
+  const page = {
+    context() { return { async newPage() { return statusPage; } }; }
+  };
+  const reader = createPtkDrainStatusReader({
+    page,
+    config: { target: { baseUrl: 'http://example.test/' }, ptk: {} },
+    bridge: { available: true, source: 'PTK_AGENT' },
+    statusOptions: { sessionId: 'owned-session' },
+    readPtkStatusFn: async target => {
+      if (target === statusPage) return { ok: false, reason: 'ptk_status_session_mismatch' };
+      primaryReads += 1;
+      return primaryReads === 1
+        ? { ok: false, reason: 'ptk_engine_status_unavailable' }
+        : { ok: true, reason: 'status_read', status: { sessionId: 'owned-session', status: 'running' } };
+    }
+  });
+
+  const first = await reader.readStatus();
+  const second = await reader.readStatus();
+  await reader.close();
+
+  assert.equal(first.ok, false);
+  assert.equal(first.statusPageFallback.used, true);
+  assert.equal(second.ok, true);
+  assert.equal(second.status.sessionId, 'owned-session');
+});
+
 test('PTK drain status reader uses status page when session-scoped primary bridge is disabled', async () => {
   const statusPage = {
     url: null,
@@ -663,7 +696,7 @@ test('PTK drain status reader uses status page when session-scoped primary bridg
     bridge: { available: true, source: 'PTK_AUTOMATION' },
     statusOptions: { sessionId: 'ptk-session-1' },
     readPtkStatusFn: async (target, options) => {
-      calls.push({ target, statusOptions: options.statusOptions || null });
+      calls.push({ target, statusOptions: options.statusOptions || null, requireSessionStatus: options.requireSessionStatus });
       if (target === page) {
         return {
           ok: false,
@@ -699,6 +732,7 @@ test('PTK drain status reader uses status page when session-scoped primary bridg
   assert.equal(calls[1].target, statusPage);
   assert.deepEqual(calls[0].statusOptions, { sessionId: 'ptk-session-1' });
   assert.deepEqual(calls[1].statusOptions, { sessionId: 'ptk-session-1' });
+  assert.ok(calls.every(call => call.requireSessionStatus === true));
 });
 
 test('PTK drain status reader uses status page when lifecycle bridge is disabled on current page', async () => {
@@ -1271,6 +1305,73 @@ test('PTK evidence collection can reuse an explicit post-agent drain result', as
     assert.equal(result.lifecycle.drain.reason, 'pre_supplied_post_agent_drain');
     assert.equal(result.lifecycle.drain.classification.reason, 'pre_supplied_post_agent_drain');
     assert.equal(statusCalls, 0);
+  } finally {
+    ptkBridge.exportPtkEvidence = originalExport;
+    ptkBridge.stopPtkScan = originalStop;
+    ptkBridge.readPtkStatus = originalStatus;
+  }
+});
+
+test('PTK retries an empty retrieval plan after Stop instead of accepting zero findings', async () => {
+  const originalExport = ptkBridge.exportPtkEvidence;
+  const originalStop = ptkBridge.stopPtkScan;
+  const originalStatus = ptkBridge.readPtkStatus;
+  const calls = [];
+  const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ptk-empty-retrieval-plan-'));
+  const finding = { id: 'dast-header-control', engine: 'DAST', title: 'Missing security header' };
+
+  ptkBridge.exportPtkEvidence = async () => {
+    calls.push('export');
+    if (calls.filter(call => call === 'export').length === 1) {
+      return {
+        available: true,
+        exported: true,
+        collected: true,
+        exportRetrievalResolved: false,
+        validity: { valid: false, status: 'invalid_no_findings_export', reason: 'empty_retrieval_plan' },
+        evidence: { export: { mode: 'retrieval-plan', scans: [] }, findings: [] },
+        findings: [],
+        reason: 'empty_retrieval_plan'
+      };
+    }
+    return {
+      available: true,
+      exported: true,
+      collected: true,
+      exportRetrievalResolved: true,
+      validity: { valid: true, status: 'valid', findingsCount: 1 },
+      evidence: { export: { mode: 'retrieval-plan', scans: [{ engine: 'DAST' }] }, findings: [finding] },
+      findings: [finding],
+      reason: 'exported_retrieval_plan_resolved'
+    };
+  };
+  ptkBridge.stopPtkScan = async () => {
+    calls.push('stop');
+    return { available: true, stopped: true, reason: 'stopped' };
+  };
+  ptkBridge.readPtkStatus = async () => ({ ok: true, status: { status: 'completed' }, reason: 'completed' });
+
+  try {
+    const result = await collectPtkEvidence({}, {
+      config: {
+        target: { baseUrl: 'https://example.test/' },
+        artifacts: { outputDir },
+        crawler: { maxRouteMs: 30000 },
+        ptk: { enabled: true, drainMode: 'off', exportDrainMs: 1, requireBridge: true, requireFindingsExport: true }
+      },
+      lifecycleStart: {
+        bridgeDetected: true,
+        scanStarted: true,
+        start: { bridge: { available: true, source: 'PTK_AGENT' }, invocation: { value: { sessionId: 'session-1' } } }
+      }
+    });
+
+    assert.deepEqual(calls, ['export', 'stop', 'export']);
+    assert.equal(result.validity.valid, true);
+    assert.equal(result.lifecycle.exportBeforeStopSucceeded, false);
+    assert.equal(result.lifecycle.exportFailureBeforeStop, true);
+    assert.equal(result.lifecycle.exportRecoveredAfterStop, true);
+    assert.equal(result.lifecycle.findingsCount, 1);
   } finally {
     ptkBridge.exportPtkEvidence = originalExport;
     ptkBridge.stopPtkScan = originalStop;
@@ -1922,21 +2023,21 @@ test('PTK drain classifier detects completed engine state', () => {
   assert.equal(status.partial, false);
 });
 
-test('PTK drain classifier treats idle zero-remaining DAST and passive IAST as complete', () => {
+test('PTK drain classifier keeps running DAST nonterminal despite full counters without verified idle', () => {
   const rawStatus = {
     status: 'running',
     engines: {
       DAST: {
-        status: 'idle',
-        phase: 'idle',
-        idle: true,
+        status: 'running',
+        phase: 'running',
+        idle: false,
         isRunning: true,
         activeTasks: 0,
         taskQueue: 0,
         requestQueue: 0,
         pendingPlans: 0,
         planning: 0,
-        progress: { done: 3724, total: 5436, remaining: 0 }
+        progress: { done: 5436, total: 5436, remaining: 0 }
       },
       IAST: {
         status: 'running',
@@ -1959,14 +2060,24 @@ test('PTK drain classifier treats idle zero-remaining DAST and passive IAST as c
   };
   const status = classifyPtkDrainStatus(rawStatus);
 
-  assert.equal(status.complete, true);
+  assert.equal(status.complete, false);
   assert.equal(status.partial, false);
-  assert.equal(status.engines.DAST.complete, true);
+  assert.equal(status.engines.DAST.complete, false);
   assert.equal(status.engines.IAST.complete, true);
   assert.equal(status.engines.SAST.complete, true);
   const attack = summarizePtkAttackCompletion(rawStatus);
   assert.equal(attack.engines.SAST.status, 'idle');
   assert.equal(attack.engines.SAST.phase, 'waiting');
+});
+
+test('PTK drain classifier accepts verified idle while the session lifecycle remains running', () => {
+  const result = classifyPtkDrainStatus({ status: 'running', engines: { DAST: {
+    status: 'running', idle: true, isRunning: true,
+    activeTasks: 0, taskQueue: 0, requestQueue: 0, pendingPlans: 0,
+    planning: 0, progress: { done: 4, total: 4, remaining: 0 }
+  } } });
+  assert.equal(result.engines.DAST.complete, true);
+  assert.equal(result.complete, true);
 });
 
 test('PTK drain classifier detects partial or cancelled engine state', () => {

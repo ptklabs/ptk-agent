@@ -5,7 +5,7 @@ const { extractPageModel } = require('../browser/pageModel.cjs');
 const { validateTransition } = require('../browser/transition.cjs');
 const { observePage } = require('../browser/eventCollector.cjs');
 const { assertNavigationAllowed, isScopeGuardError } = require('../browser/scopeGuard.cjs');
-const { dismissCommonOverlays, recoverToRoute } = require('../browser/recovery.cjs');
+const { closeBlockingSurfaces, dismissCommonOverlays, recoverToRoute } = require('../browser/recovery.cjs');
 const { withTimeout } = require('../core/budgets.cjs');
 const { enqueueActionDiscoveries, executeSafeAction } = require('./actionWorker.cjs');
 
@@ -138,6 +138,11 @@ async function runSurfaceExplorer({ page, pageModel, frontier, coverage, config 
       results.push(surfaceBudgetResult(candidate, { depth: routeDepth, elapsedMs: deadline.elapsedMs(), budgetMs: deadline.budgetMs }));
       break;
     }
+    const beforeCleanup = await ensureBlockingBackdropClosed(page, Math.min(250, explorerConfig.maxExpansionMs));
+    if (!beforeCleanup.clear) {
+      results.push({ ok: false, skipped: true, reason: beforeCleanup.reason, action: candidate, cleanup: beforeCleanup });
+      break;
+    }
     attemptedSurfaces.add(surfaceAttemptSignature(candidate, pageModel));
     let before = null;
     let overlayDismissal = null;
@@ -201,6 +206,7 @@ async function runSurfaceExplorer({ page, pageModel, frontier, coverage, config 
         for (const event of observation.events || []) coverage.recordEndpoint(event, before.url);
       }
       await closeExpandedSurface(page, Math.min(250, explorerConfig.maxExpansionMs)).catch(() => {});
+      const cleanup = await ensureBlockingBackdropClosed(page, Math.min(250, explorerConfig.maxExpansionMs));
       const result = {
         ok: true,
         action: candidate,
@@ -210,7 +216,9 @@ async function runSurfaceExplorer({ page, pageModel, frontier, coverage, config 
         observation,
         enqueuedRoutes,
         nestedResults,
-        overlayDismissal
+        overlayDismissal,
+        cleanup,
+        warning: cleanup.clear ? null : cleanup.reason
       };
       results.push(result);
       if (telemetry) telemetry.event('surface.expanded', {
@@ -218,6 +226,7 @@ async function runSurfaceExplorer({ page, pageModel, frontier, coverage, config 
         enqueuedRoutes: enqueuedRoutes.added,
         changed: Boolean(transition.changed)
       });
+      if (!cleanup.clear) break;
     } catch (err) {
       if (isBudgetTimeout(err) || err.code === 'ERR_PTK_AGENT_SURFACE_BUDGET_EXHAUSTED') {
         results.push(surfaceBudgetResult(candidate, { error: err.message, depth: routeDepth, elapsedMs: deadline.elapsedMs(), budgetMs: deadline.budgetMs }));
@@ -264,10 +273,49 @@ async function runSurfaceExplorer({ page, pageModel, frontier, coverage, config 
       if (coverage && blocked) coverage.recordBlockedAction(candidate, before && before.url, 'scope_guard', err.details || {});
       if (telemetry) telemetry.event(blocked ? 'surface.blocked' : 'surface.failed', { actionId: candidate.id, reason: err.message });
       if (logger && typeof logger.debug === 'function') logger.debug('Surface expansion failed', candidate.id, err.message);
-      results.push({ ok: false, action: candidate, blocked, error: err.message, recovery });
+      const cleanup = blocked
+        ? { clear: true, attempted: false, reason: null }
+        : await ensureBlockingBackdropClosed(page, Math.min(250, explorerConfig.maxExpansionMs));
+      results.push({ ok: false, action: candidate, blocked, error: err.message, recovery, cleanup });
+      if (!cleanup.clear) break;
     }
   }
   return results;
+}
+
+async function blockingBackdropPresent(page, timeoutMs = 250) {
+  if (!page || typeof page.evaluate !== 'function') return false;
+  try {
+    const blocked = await withTimeout(page.evaluate(() => {
+      const elements = Array.from(document.querySelectorAll('.mat-drawer-backdrop.mat-drawer-shown,[class*="backdrop" i],[data-backdrop]'));
+      return elements.some(element => {
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== 'none' && style.visibility !== 'hidden'
+          && style.pointerEvents !== 'none' && rect.width > 0 && rect.height > 0;
+      });
+    }), timeoutMs, 'inspect blocking backdrop');
+    return blocked === true;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function ensureBlockingBackdropClosed(page, timeoutMs = 250) {
+  const before = await blockingBackdropPresent(page, timeoutMs);
+  if (before === false) return { clear: true, attempted: false, reason: null };
+  if (before === null) return { clear: false, attempted: false, reason: 'blocking_backdrop_state_unavailable' };
+  const recovery = await closeBlockingSurfaces(page, { timeoutMs }).catch(error => ({
+    attempted: true,
+    reason: error && error.message || 'blocking_backdrop_recovery_failed'
+  }));
+  const after = await blockingBackdropPresent(page, timeoutMs);
+  return {
+    clear: after === false,
+    attempted: true,
+    reason: after === false ? null : after === null ? 'blocking_backdrop_state_unavailable' : 'blocking_backdrop_not_closed',
+    recovery
+  };
 }
 
 async function exploreNestedSurfaceControls({

@@ -1,5 +1,8 @@
 'use strict';
 
+const { validateVerification } = require('./authVerification.cjs');
+const { validateStages } = require('./authStageContract.cjs');
+
 const STEP_TYPES = Object.freeze([
   'auth',
   'navigate',
@@ -72,6 +75,16 @@ function validateStep(step, index, options = {}) {
       errors.push(`${path}.retry.maxAttempts must be an integer from 1 to 5.`);
     }
   }
+  if (step.stages !== undefined || (options.version === 'ptk-scenario-v4' && step.type === 'auth')) {
+    if (options.version !== 'ptk-scenario-v4' || step.type !== 'auth') errors.push(`${path}.stages requires a v4 auth step.`);
+    errors.push(...validateStages(step).map(error => `${path}.${error}`));
+  }
+  if (step.verification !== undefined || (['ptk-scenario-v3', 'ptk-scenario-v4'].includes(options.version) && step.type === 'auth')) {
+    if (!['ptk-scenario-v3', 'ptk-scenario-v4'].includes(options.version) || step.type !== 'auth') errors.push(`${path}.verification requires a v3 auth step or v4 auth step.`);
+    errors.push(...validateVerification(step.verification).map(error => `${path}.${error}`));
+    if (step.retry?.maxAttempts !== undefined && step.retry.maxAttempts !== 1) errors.push(`${path}: required auth verification permits one attempt only.`);
+    if (step.failureBehavior && step.failureBehavior !== 'fail') errors.push(`${path}: required auth verification cannot continue or defer on failure.`);
+  }
   return errors;
 }
 
@@ -111,12 +124,12 @@ function validateScenario(scenario, options = {}) {
   const errors = [];
   const warnings = [];
   if (!scenario || typeof scenario !== 'object') return { ok: false, errors: ['Scenario must be an object.'], warnings };
-  if (scenario.version !== 'ptk-scenario-v2') errors.push('Scenario version must be ptk-scenario-v2.');
+  if (!['ptk-scenario-v2', 'ptk-scenario-v3', 'ptk-scenario-v4'].includes(scenario.version)) errors.push('Scenario version must be ptk-scenario-v2, ptk-scenario-v3 or ptk-scenario-v4.');
   if (!Array.isArray(scenario.steps) || scenario.steps.length === 0) {
     errors.push('Scenario steps must be a non-empty array.');
   } else {
     scenario.steps.forEach((step, index) => {
-      errors.push(...validateStep(step, index, options));
+      errors.push(...validateStep(step, index, { ...options, version: scenario.version }));
       if (step && step.match) warnings.push(`steps[${index}].match is ignored; v2 scenarios require structured step contracts.`);
     });
     errors.push(...detectDependencyErrors(scenario.steps));

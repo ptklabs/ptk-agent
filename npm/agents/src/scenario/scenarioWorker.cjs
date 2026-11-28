@@ -1,6 +1,9 @@
 'use strict';
 
 const { compileScenario } = require('./scenarioCompiler.cjs');
+const { prepareVerification, runVerification } = require('./authVerification.cjs');
+const { overlayPaths, findOverlay, performOverlay } = require('./macroOverlay.cjs');
+const { createMacroSettlement } = require('./macroSettlement.cjs');
 const { createScenarioState, getReadySteps, markStepResult, serializeDag } = require('./scenarioDag.cjs');
 const { executeSafeAction } = require('../crawl/actionWorker.cjs');
 const { createFormAttemptLedger, hasValidationFeedback, runFormWorker } = require('../crawl/formWorker.cjs');
@@ -148,7 +151,7 @@ function scenarioSecrets(context = {}) {
 
 function contextFromInput(input = {}) {
   const context = { ...(input.context || {}) };
-  for (const key of ['page', 'profile', 'config', 'telemetry', 'logger', 'coverage', 'observe', 'modelExtractor', 'feedbackExtractor', 'formAttemptLedger', 'personaSession', 'baseUrl']) {
+  for (const key of ['page', 'profile', 'config', 'telemetry', 'logger', 'coverage', 'observe', 'modelExtractor', 'feedbackExtractor', 'formAttemptLedger', 'personaSession', 'baseUrl', 'authChallenge']) {
     if (input[key] !== undefined) context[key] = input[key];
   }
   if (!context.profile && context.config && context.config.profile) context.profile = context.config.profile;
@@ -164,6 +167,12 @@ async function executeStep(step, input = {}) {
   }
   const started = Date.now();
   const previousDeadline = context._operationDeadline;
+  const previousMacroSignal = context._macroStepSignal;
+  const previousAuthSignal = context._authStepSignal;
+  const authAbort = step.type === 'auth' && step.verification ? new AbortController() : null;
+  if (authAbort) context._authStepSignal = authAbort.signal;
+  const macroAbort = String(step.type).startsWith('macro-') ? new AbortController() : null;
+  if (macroAbort) context._macroStepSignal = macroAbort.signal;
   context._operationDeadline = createDeadline(step.timeoutMs, {
     operation: 'scenario-step',
     source: 'scenario.step.timeoutMs',
@@ -191,15 +200,31 @@ async function executeStep(step, input = {}) {
       timing: { durationMs: Date.now() - started, timeoutMs: step.timeoutMs }
     };
   } catch (err) {
+    // Dispose synchronously before an optional timeout can start the next step.
+    // Its late handler must not share (and then close) that next step's tracker.
+    if (macroAbort) {
+      context._macroSettlement?.dispose();
+      delete context._macroSettlement;
+    }
     return { ok: false, stepId: step.id, type: step.type, error: redactString(err.message, scenarioSecrets(context)), timing: { durationMs: Date.now() - started, timeoutMs: step.timeoutMs } };
   } finally {
+    if (authAbort) {
+      authAbort.abort();
+      if (previousAuthSignal) context._authStepSignal = previousAuthSignal;
+      else delete context._authStepSignal;
+    }
+    if (macroAbort) {
+      macroAbort.abort();
+      if (previousMacroSignal) context._macroStepSignal = previousMacroSignal;
+      else delete context._macroStepSignal;
+    }
     if (previousDeadline) context._operationDeadline = previousDeadline;
     else delete context._operationDeadline;
   }
 }
 
 async function executeStepWithRetry(step, input = {}) {
-  const maxAttempts = step.retry && step.retry.maxAttempts ? step.retry.maxAttempts : 1;
+  const maxAttempts = step.verification ? 1 : step.retry && step.retry.maxAttempts ? step.retry.maxAttempts : 1;
   const attempts = [];
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const result = await executeStep(step, input);
@@ -219,6 +244,7 @@ async function runScenario(input = {}) {
   const state = createScenarioState(compiled.dag);
   const stepResults = [];
   const started = Date.now();
+  try {
   while (true) {
     const readySteps = getReadySteps(compiled.dag, state);
     if (readySteps.length === 0) break;
@@ -243,9 +269,14 @@ async function runScenario(input = {}) {
     dag: compiled.dagJson,
     timing: { durationMs: Date.now() - started }
   };
+  } finally {
+    context._macroSettlement?.dispose();
+    delete context._macroSettlement;
+  }
 }
 
 function applyFailureBehavior(step = {}, result = {}) {
+  if (step.verification) return result;
   if (!result || result.ok || step.failureBehavior !== 'continue') return result;
   return {
     ...result,
@@ -363,16 +394,18 @@ function macroLocator(root, locator) {
   }
 }
 
-async function firstMacroLocator(root, locators = [], timeoutMs = 5000) {
+async function firstMacroLocator(root, locators = [], timeoutMs = 5000, overlay = []) {
   if (!locators.length) throw new Error('Macro step requires an element locator.');
   const deadline = Date.now() + timeoutMs;
   let firstValid = null;
   do {
+    let originalPresent = false;
     for (const candidate of locators) {
       let locator;
       try {
         locator = macroLocator(root, candidate).first();
         const count = await locator.count().catch(() => 0);
+        if (count) originalPresent = true;
         if (!firstValid && count) firstValid = locator;
         if (count && typeof locator.isVisible !== 'function') return locator;
         if (await locator.isVisible().catch(() => false)) return locator;
@@ -380,6 +413,12 @@ async function firstMacroLocator(root, locators = [], timeoutMs = 5000) {
         // Keep trying producer alternatives. Some formats retain selectors
         // which are legal only in their own playback engine.
       }
+    }
+    // Every recorded alternative takes precedence, including hidden originals.
+    // Only this caller's explicitly eligible overlay steps may use relaxation.
+    if (!originalPresent && overlay.length) {
+      const selected = await findOverlay(root, overlay);
+      if (selected) return selected;
     }
     if (Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 100));
   } while (Date.now() < deadline);
@@ -553,8 +592,19 @@ function initialMacroDestinationMatchesCurrent(currentUrl, rawUrl) {
 }
 
 async function executeMacroStep(step, context = {}) {
+  const deadline = context._operationDeadline || createDeadline(step.timeoutMs || 5000);
+  const signal = context._macroStepSignal;
   const macroStep = macroStepFromScenario(step, context);
   let page = await pageForMacroStep(macroStep, context);
+  const ownsSettlement = !context._macroStepSignal;
+  const settlement = context._macroSettlement
+    || (context._macroSettlement = createMacroSettlement(context.macroRuntime.targetOrigin));
+  const settle = () => settlement.settle(deadline, signal);
+  try {
+  // Drain the previous selected frame before changing scope. Keep observation
+  // alive between steps so already-dispatched late requests are not lost.
+  await settle();
+  settlement.select(page, typeof page.mainFrame === 'function' ? page.mainFrame() : null);
   const timeoutMs = Math.max(1, Math.min(60000, Number(macroStep.timeoutMs || step.timeoutMs || 5000)));
   const value = macroDataValue(macroStep.data, context);
   let root;
@@ -581,6 +631,8 @@ async function executeMacroStep(step, context = {}) {
     // fidelity, but the following fill owns the actual input operation.
   } else if (macroStep.type !== 'comment') {
     root = await macroFrameRoot(page, macroStep.frameChain || [], timeoutMs);
+    await settle();
+    settlement.select(page, root === page && typeof page.mainFrame === 'function' ? page.mainFrame() : root);
     if (macroStep.type === 'scroll' && !(macroStep.locators || []).length) {
       const mode = ['intoView', 'to', 'by'].includes(macroStep.scrollMode) ? macroStep.scrollMode : 'to';
       if (mode !== 'to') throw new Error(`Macro ${mode} scrolling requires an element locator.`);
@@ -589,8 +641,10 @@ async function executeMacroStep(step, context = {}) {
         y: Number.isInteger(macroStep.y) ? macroStep.y : 0
       });
     } else {
-      locator = await firstMacroLocator(root, macroStep.locators || [], timeoutMs);
-      if (macroStep.type === 'click') await clickMacroLocator(locator, timeoutMs);
+      locator = await firstMacroLocator(root, macroStep.locators || [], timeoutMs, overlayPaths(macroStep));
+      await settle();
+      if (locator.overlayHandle) await performOverlay(locator, macroStep.type);
+      else if (macroStep.type === 'click') await clickMacroLocator(locator, timeoutMs);
       else if (macroStep.type === 'doubleClick') await locator.dblclick({ timeout: timeoutMs });
       else if (macroStep.type === 'fill') await fillMacroLocator(locator, value, timeoutMs);
       else if (macroStep.type === 'select') await locator.selectOption(value, { timeout: timeoutMs });
@@ -635,7 +689,18 @@ async function executeMacroStep(step, context = {}) {
   if (macroStep.type !== 'delay' && Number(macroStep.durationMs || 0) > 0) {
     await page.waitForTimeout(Math.min(60000, Number(macroStep.durationMs)));
   }
+  await settle();
   return { ok: true, completed: true, action: macroStep.type, url: page && page.url ? page.url() : null };
+  } catch (error) {
+    settlement.dispose();
+    if (context._macroSettlement === settlement) delete context._macroSettlement;
+    throw error;
+  } finally {
+    if (ownsSettlement) {
+      settlement.dispose();
+      if (context._macroSettlement === settlement) delete context._macroSettlement;
+    }
+  }
 }
 
 function createBrowserScenarioHandlers(defaultContext = {}) {
@@ -1204,6 +1269,7 @@ function fallbackSearchUrl(term, context = {}) {
 
 async function executeAuthStep(step, context = {}) {
   if (!context.page) throw new Error('Browser scenario auth step requires context.page.');
+  if (step.verification) return executeVerifiedAuthStep(step, context);
   const url = stepUrl(step, context) || scenarioRouteHintForStep(step, context);
   if (url) {
     const config = resolveCrawlerConfig(context, step);
@@ -1291,6 +1357,70 @@ async function executeAuthStep(step, context = {}) {
     if (invalid || !formResult.submitted) return lastResult;
   }
   return lastResult || resultFromPageModel(await readPageModel(context, { refresh: true }), { ok: false, authState: 'not_authenticated' });
+}
+
+async function executeVerifiedAuthStep(step, context) {
+  // Capture these references: executeStep restores shared context after timeout.
+  const deadline = context._operationDeadline || createDeadline(step.timeoutMs || 5000);
+  const signal = context._authStepSignal;
+  const stopped = () => signal?.aborted || deadline.expired();
+  const failure = code => ({ ok: false, completed: false, authState: 'not_authenticated', reason: code });
+  const profile = profileForStep(step, context);
+  const prepared = prepareVerification(step.verification, baseUrlForContext(context), profile);
+  if (!prepared.ok) return failure(prepared.code);
+  if (prepared.spec.url) {
+    try { assertNavigationAllowed(prepared.spec.url, { config: context.config || {} }); }
+    catch (_) { return failure('auth_verification_scope'); }
+  }
+  const checkOptions = { deadline, signal };
+  const preflight = await runVerification(context.page, prepared, { ...checkOptions, preflight: true });
+  if (!preflight.ok) return failure(preflight.code);
+  if (stopped()) return failure('auth_verification_cancelled');
+  const url = stepUrl(step, context) || scenarioRouteHintForStep(step, context);
+  if (url) {
+    const config = resolveCrawlerConfig(context, step);
+    await gotoRoute(context.page, { url }, config.crawler.maxRouteMs, { config });
+  }
+  if (stopped()) return failure('auth_verification_cancelled');
+  // An external redirect must never receive form credentials or a verification.
+  const sameOrigin = await context.page.evaluate(origin => location.origin === origin, prepared.spec.origin);
+  if (!sameOrigin) return failure('auth_verification_scope');
+  if (step.stages) {
+    const verification = await require('./authStages.cjs').runAuthStages({
+      page: context.page, step, profile, prepared, deadline, signal, challenge: context.authChallenge,
+      assertDestination: destination => assertNavigationAllowed(destination, { config: context.config || {} })
+    });
+    if (!verification.ok || stopped()) return { ...failure(verification.code || 'auth_verification_cancelled'), verification };
+    context.personaSession?.markAuthenticated?.('scenario_auth_verified');
+    return { ok: true, completed: true, authState: 'authenticated', verification,
+      assistance: step.stages.some(stage => stage.bindings.some(binding => binding.source.kind === 'challenge')) ? 'callback' : 'none' };
+  }
+  const before = await readPageModel(context, { refresh: true });
+  const loginForm = findForm(before, step, form => form.kind === 'login' || (form.fields || []).some(field => field.type === 'password'));
+  let verification;
+  if (loginForm && authStateFromModel(before) !== 'authenticated') {
+    if (stopped()) return failure('auth_verification_cancelled');
+    try {
+      const destination = new URL(loginForm.action || before.url, before.url);
+      if (destination.origin !== prepared.spec.origin || destination.username || destination.password) return failure('auth_verification_scope');
+      assertNavigationAllowed(destination.href, { config: context.config || {} });
+    } catch (_) { return failure('auth_verification_scope'); }
+    verification = await require('./authSubmission.cjs').submitVerifiedAuth({
+      page: context.page, form: loginForm, profile, origin: prepared.spec.origin,
+      deadline, signal, verify: () => runVerification(context.page, prepared, checkOptions),
+      assertDestination: destination => assertNavigationAllowed(destination, { config: context.config || {} }),
+      observe: () => (context.observe || observePage)(context.page, {
+        config: context.config,
+        maxObservationMs: Math.max(1, Math.min(deadline.remainingMs(), resolveCrawlerConfig(context, step).crawler.maxObservationMs))
+      })
+    });
+    if (stopped()) return failure('auth_verification_cancelled');
+  }
+  verification ||= await runVerification(context.page, prepared, checkOptions);
+  if (!verification.ok) return { ...failure(verification.code), verification };
+  if (stopped()) return failure('auth_verification_cancelled');
+  context.personaSession?.markAuthenticated?.('scenario_auth_verified');
+  return { ok: true, completed: true, authState: 'authenticated', verification };
 }
 
 async function dismissCommonBlockers(page) {

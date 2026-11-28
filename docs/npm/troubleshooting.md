@@ -87,7 +87,7 @@ If Playwright reports that the browser executable is missing:
 npx playwright install chromium
 ```
 
-For Firefox:
+For a supported Firefox framework/provider integration (not standalone `ptk-scan --browser firefox`):
 
 ```bash
 npx playwright install firefox

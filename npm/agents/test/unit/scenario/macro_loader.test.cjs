@@ -41,6 +41,103 @@ function adapterFixture(root, importedFlow) {
   ].join('\n'));
 }
 
+test('macro default budgets include action allowance plus recorded pause without changing explicit deadlines', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ptk-macro-budget-'));
+  const cases = [
+    ['click', 0, 0, 5000], ['click', 5161, 0, 10161],
+    ['fill', 2000, 0, 7000], ['navigate', 2000, 0, 32000],
+    ['waitForNavigation', 2000, 0, 32000], ['delay', 5161, 0, 6161],
+    ['delay', 0, 0, 5000], ['click', 60000, 0, 60000],
+    ['navigate', 40000, 0, 60000], ['click', 5161, 3000, 3000],
+    ['delay', 5161, 1000, 1000]
+  ];
+  try {
+    for (const format of ['ptk-flow', 'xml', 'zest', 'side', 'chrome-recorder']) {
+      const input = flow();
+      input.variables = [];
+      input.steps = cases.map(([type, durationMs, timeoutMs], i) => ({
+        ...input.steps[0], id: `step-${i}`, type, durationMs, timeoutMs,
+        source: { format }
+      }));
+      const adapterRoot = path.join(dir, format);
+      adapterFixture(adapterRoot, input);
+      const macroFile = path.join(dir, 'macro.json');
+      fs.writeFileSync(macroFile, '{}');
+      const loaded = await loadMacroScenario(macroFile, {
+        config: { target: { baseUrl: 'http://localhost:3001' } },
+        adapterRoot, format, cacheRoot: path.join(dir, 'cache'), env: {}
+      });
+      assert.deepEqual(loaded.scenario.steps.map(s => s.timeoutMs), cases.map(c => c[3]), format);
+      assert.deepEqual(loaded.macroRuntime.flow.steps.map(s => s.durationMs), cases.map(c => c[1]));
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('slow successful macro click retains its full recorded pause and executes only once', async () => {
+  const { runScenario } = require('../../../src/scenario/scenarioWorker.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ptk-macro-slow-click-'));
+  try {
+    const input = flow();
+    input.variables = [];
+    input.steps = [{ ...input.steps[1], id: 'cart', type: 'click', data: null, timeoutMs: 0, durationMs: 5161 }];
+    const adapterRoot = path.join(dir, 'adapters');
+    adapterFixture(adapterRoot, input);
+    const macroFile = path.join(dir, 'macro.json');
+    fs.writeFileSync(macroFile, '{}');
+    const config = { target: { baseUrl: 'http://localhost:3001' } };
+    const loaded = await loadMacroScenario(macroFile, { config, adapterRoot, cacheRoot: path.join(dir, 'cache'), env: {} });
+    let clicks = 0;
+    const pauses = [];
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const locator = {
+      first() { return this; }, async count() { return 1; }, async isVisible() { return true; },
+      async click() { await wait(1200); clicks++; }
+    };
+    const result = await runScenario({ scenario: loaded.scenario, context: {
+      config, macroRuntime: loaded.macroRuntime,
+      page: { url: () => 'http://localhost:3001/', locator: () => locator,
+        waitForTimeout: async ms => { pauses.push(ms); await wait(ms); } }
+    } });
+    assert.equal(result.ok, true);
+    assert.equal(clicks, 1);
+    assert.deepEqual(pauses, [5161]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('explicit whole-step deadlines and required action failures remain failures', async () => {
+  const { runScenario } = require('../../../src/scenario/scenarioWorker.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ptk-macro-budget-failure-'));
+  try {
+    for (const type of ['click', 'keyPress']) {
+      const input = flow();
+      input.variables = [];
+      input.steps = [{ ...input.steps[1], id: type, type, data: null, timeoutMs: 20, durationMs: 80 }];
+      const adapterRoot = path.join(dir, type);
+      adapterFixture(adapterRoot, input);
+      const macroFile = path.join(dir, 'macro.json');
+      fs.writeFileSync(macroFile, '{}');
+      const config = { target: { baseUrl: 'http://localhost:3001' } };
+      const loaded = await loadMacroScenario(macroFile, { config, adapterRoot, cacheRoot: path.join(dir, 'cache'), env: {} });
+      let clicks = 0;
+      const pauses = [];
+      const pending = [];
+      const locator = { first() { return this; }, async count() { return 1; }, async isVisible() { return true; },
+        async click() { clicks++; }, async press() { throw Error('required action failed'); } };
+      const result = await runScenario({ scenario: loaded.scenario, context: { config, macroRuntime: loaded.macroRuntime,
+        page: { url: () => 'http://localhost:3001/', locator: () => locator,
+          waitForTimeout: ms => { pauses.push(ms); const p = new Promise(r => setTimeout(r, ms)); pending.push(p); return p; } }
+      } });
+      await Promise.all(pending); // Do not leave the timed-out test wait running.
+      assert.equal(result.ok, false);
+      assert.equal(result.failedStepId, `macro:${type}`);
+      assert.equal(result.stepResults[0].timing.timeoutMs, 20);
+      assert.equal(clicks, type === 'click' ? 1 : 0);
+      assert.deepEqual(pauses, type === 'click' ? [80] : []);
+      assert.match(result.stepResults[0].error, type === 'click' ? /timed out/ : /required action failed/);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('macro loader acquires packaged adapters, compiles a bounded scenario, and keeps secrets runtime-only', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ptk-macro-loader-'));
   const adapterRoot = path.join(dir, 'adapters');

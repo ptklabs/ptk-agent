@@ -53,6 +53,16 @@ test('positional URL maps to target.baseUrl', () => {
   assert.ok(mapped.compatibilitySummary.cliOverrides.includes('target.baseUrl'));
 });
 
+test('auth macro CLI keeps scenario as the continuation', () => {
+  const mapped = mapPtkScanArgs(['http://app.test/', '--auth-macro-file', 'login.json',
+    '--auth-verification-file', 'verify.json', '--auth-macro-format', 'auto', '--scenario', 'after.md']);
+  assert.equal(mapped.cliOptions.authMacroFile, 'login.json');
+  assert.equal(mapped.cliOptions.authVerificationFile, 'verify.json');
+  assert.equal(mapped.cliOptions.authMacroFormat, 'auto');
+  assert.equal(mapped.cliOptions.scenario, 'after.md');
+  assert.equal(mapped.cliOptions.macroFile, undefined);
+});
+
 test('--url maps to target.baseUrl', () => {
   const mapped = mapPtkScanArgs(['--url', 'http://app.test/', '--dry-run']);
   assert.equal(mapped.cliOptions.url, 'http://app.test/');
@@ -297,13 +307,16 @@ test('PTK drain flags map to M14 drain config overrides', () => {
     'http://app.test',
     '--ptk-drain-mode', 'until-complete',
     '--ptk-drain-timeout-ms', '1500',
+    '--ptk-export-timeout-ms', '45000',
     '--require-ptk-attack-completion'
   ]);
   assert.equal(mapped.cliOptions.ptkDrainMode, 'until-complete');
   assert.equal(mapped.cliOptions.ptkDrainTimeoutMs, '1500');
+  assert.equal(mapped.cliOptions.ptkExportTimeoutMs, '45000');
   assert.equal(mapped.cliOptions.requirePtkAttackCompletion, true);
   assert.ok(mapped.compatibilitySummary.cliOverrides.includes('ptk.drainMode'));
   assert.ok(mapped.compatibilitySummary.cliOverrides.includes('ptk.drainTimeoutMs'));
+  assert.ok(mapped.compatibilitySummary.cliOverrides.includes('ptk.exportTimeoutMs'));
   assert.ok(mapped.compatibilitySummary.cliOverrides.includes('ptk.requireAttackCompletion'));
 });
 

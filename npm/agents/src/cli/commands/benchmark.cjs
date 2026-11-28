@@ -29,7 +29,7 @@ function help(cliName) {
     '  --agent-provider <name>      none, mock, opencode, codex, or all. Default: opencode.',
     '  --agent-model <model>        Provider model. Overrides --opencode-model.',
     '  --opencode-model <model>     Default: opencode/big-pickle.',
-    '  --codex-model <model>        Default: gpt-5.3-codex-spark.',
+    '  --codex-model <model>        Optional; defaults to the installed Codex CLI account model.',
     '  --scenario-mode <mode>       explicit, none, or all. Default: explicit.',
     '  --max-routes <n>             Routes per run. Default: config default.',
     '  --crawl-depth <n>            Max discovery depth. Default: config default.',
@@ -51,6 +51,7 @@ function help(cliName) {
     '  --require-ptk-findings-export Require PTK findings/export capability. Default for benchmark.',
     '  --ptk-drain-mode <mode>      off, brief, until-idle, or until-complete.',
     '  --ptk-drain-timeout-ms <ms>  Explicit PTK drain timeout.',
+    '  --ptk-export-timeout-ms <ms> Native export timeout; default 0 waits without a time limit.',
     '  --wait-for-ptk-complete      Alias for --ptk-drain-mode until-complete with a bounded default timeout.',
     '  --require-ptk-attack-completion Fail when PTK planned tasks are incomplete or cancelled.',
     '  -h, --help                   Show help.'
@@ -91,7 +92,8 @@ async function run(argv, context) {
       'max-agent-turns',
       'ptk-extension-dir',
       'ptk-drain-mode',
-      'ptk-drain-timeout-ms'
+      'ptk-drain-timeout-ms',
+      'ptk-export-timeout-ms'
     ]
   });
   if (options.help) {

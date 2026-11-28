@@ -76,6 +76,61 @@ function writeJson(outputDir, name, data, options = {}) {
   return filePath;
 }
 
+// Coverage contains canonical IAST identity metadata as well as secret evidence.
+// Redact everything first; preserve only validated cookie NAME identifiers at
+// the two canonical finding lists. This is not a generic source-key exemption.
+function redactCoverage(coverage) {
+  const redacted = redactSecrets(coverage);
+  const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const iastEngine = (value) => typeof value === 'string' && value.trim().toUpperCase() === 'IAST';
+  function restoreFinding(native, target) {
+    if (!object(native) || !object(target) || !iastEngine(native.engine)) return;
+    const source = native.evidence && native.evidence.iast;
+    const destination = target.evidence && target.evidence.iast;
+    if (!object(source) || !object(destination) || source.sourceKind !== 'cookie') return;
+    const primary = source.primarySource;
+    if (!object(primary) || primary.kind !== 'cookie' || primary.sourceKind !== 'cookie') return;
+    const name = primary.detail;
+    // RFC token grammar excludes whitespace, separators, assignments and values.
+    if (typeof name !== 'string' || name.length < 1 || name.length > 128
+      || !/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(name) || redactSecrets(name) !== name) return;
+    const identifier = `cookie:${name}`;
+    for (const field of ['sourceKey', 'sourceId']) {
+      if (source[field] === identifier) destination[field] = identifier;
+    }
+    if (Array.isArray(source.samples) && Array.isArray(destination.samples)) {
+      source.samples.forEach((sample, index) => {
+        const output = destination.samples[index];
+        if (object(sample) && object(output) && sample.sourceKind === 'cookie'
+          && sample.sourceKey === identifier) output.sourceKey = identifier;
+      });
+    }
+  }
+  function restoreList(native, target) {
+    if (!Array.isArray(native) || !Array.isArray(target)) return;
+    native.forEach((finding, index) => restoreFinding(finding, target[index]));
+  }
+  const evidence = coverage && coverage.ptk && coverage.ptk.evidence;
+  const output = redacted && redacted.ptk && redacted.ptk.evidence;
+  if (!object(evidence) || !object(output)) return redacted;
+  restoreList(evidence.findings, output.findings);
+  const scans = evidence.export && evidence.export.scans;
+  const outputScans = output.export && output.export.scans;
+  if (Array.isArray(scans) && Array.isArray(outputScans)) {
+    scans.forEach((scan, index) => {
+      const target = outputScans[index];
+      if (!object(scan) || !object(target) || !iastEngine(scan.engine)
+        || !object(scan.content) || !object(target.content) || !iastEngine(scan.content.engine)) return;
+      restoreList(scan.content.findings, target.content.findings);
+    });
+  }
+  return redacted;
+}
+
+function writeCoverage(outputDir, coverage) {
+  return writeJson(outputDir, ARTIFACT_FILENAMES.coverage, redactCoverage(coverage), { redact: false });
+}
+
 function appendJsonl(outputDir, name, event, options = {}) {
   ensureDir(outputDir);
   const filePath = artifactPath(outputDir, name);
@@ -161,7 +216,7 @@ function writeStandardArtifacts(outputDir, { config, telemetry, coverage = null,
   files.resolvedConfig = writeJson(outputDir, ARTIFACT_FILENAMES.resolvedConfig, config);
   files.timing = writeJson(outputDir, ARTIFACT_FILENAMES.timing, telemetryTiming(telemetry));
   files.summary = writeJson(outputDir, ARTIFACT_FILENAMES.summary, summary);
-  files.coverage = writeJson(outputDir, ARTIFACT_FILENAMES.coverage, coverage || createEmptyCoverage(summary));
+  files.coverage = writeCoverage(outputDir, coverage || createEmptyCoverage(summary));
   if (coverage && coverage.scenario) files.scenarioResult = writeJson(outputDir, ARTIFACT_FILENAMES.scenarioResult, coverage.scenario);
   if (coverage && coverage.authPreflight) files.authPreflight = writeJson(outputDir, ARTIFACT_FILENAMES.authPreflight, coverage.authPreflight);
   if (coverage && coverage.browser) files.browserSummary = writeJson(outputDir, ARTIFACT_FILENAMES.browserSummary, coverage.browser);
@@ -203,7 +258,7 @@ function createArtifactWriter(outputDir) {
       return writeJson(outputDir, ARTIFACT_FILENAMES.summary, summary);
     },
     writeCoverage(coverage) {
-      return writeJson(outputDir, ARTIFACT_FILENAMES.coverage, coverage);
+      return writeCoverage(outputDir, coverage);
     },
     writePtkLifecycle(lifecycle) {
       return writeJson(outputDir, ARTIFACT_FILENAMES.ptkLifecycle, lifecycle);
