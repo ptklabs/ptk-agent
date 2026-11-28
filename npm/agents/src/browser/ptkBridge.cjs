@@ -852,7 +852,7 @@ async function stopPtkScan(page, options = {}) {
     stopOptions.immediateAnalysis = options.immediateAnalysis;
   }
   let invocation = await invokeBridgeMethod(page, 'stop', [stopOptions], { ...options, source: bridge.source });
-  if ((!invocation.ok || !invocation.called || !bridgeValueOk(invocation.value)) && bridge.source !== 'PTK_AUTOMATION' && bridgeCandidateSupports(bridge, 'PTK_AUTOMATION', 'stop')) {
+  if (options.singleAttempt !== true && (!invocation.ok || !invocation.called || !bridgeValueOk(invocation.value)) && bridge.source !== 'PTK_AUTOMATION' && bridgeCandidateSupports(bridge, 'PTK_AUTOMATION', 'stop')) {
     const fallback = await invokeBridgeMethod(page, 'stop', [stopOptions], {
       ...options,
       source: 'PTK_AUTOMATION',
@@ -946,12 +946,16 @@ async function readPtkStatus(page, options = {}) {
     invocation = candidateInvocation;
   }
   const ok = Boolean(invocation?.ok && invocation.called && bridgeValueOk(invocation.value));
+  const transportCause = [invocation, firstFailure]
+    .map(attempt => attempt?.value?.transportCause)
+    .find(cause => cause === 'extension_context_invalidated') || null;
   return {
     available: true,
     ok,
     bridge,
     status: ok ? invocation.value : null,
     invocation,
+    ...(transportCause && !ok ? { transportCause } : {}),
     reason: ok ? 'status_read' : invocation?.statusRejection || bridgeFailureReason(invocation, 'status_unavailable')
   };
 }

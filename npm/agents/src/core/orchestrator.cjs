@@ -9,6 +9,7 @@ function isAgentTargetPageClosed(page) {
 }
 
 const { ARTIFACT_FILENAMES, appendJsonl, createEmptyCoverage, writeJson, writeStandardArtifacts } = require('./artifacts.cjs');
+const { recoverExactOwnerStatus, runOwnerDeadlineTask } = require('./ptkOwnerRecovery.cjs');
 const path = require('path');
 
 class UnsupportedExecutionError extends Error {
@@ -979,6 +980,109 @@ async function collectPtkEvidence(page, {
       : lifecycleStart && lifecycleStart.bridgeDetected
         ? await drainPtkBeforeStop(page, config, logger, telemetry, lifecycleStart.start && lifecycleStart.start.bridge, ptkSessionId, lifecycleStart.engineSelectionRequested)
         : null;
+    if (drain?.transportCause === 'extension_context_invalidated') {
+      const recovered = await recoverExactOwnerStatus({
+        page,
+        config,
+        sessionId: ptkSessionId,
+        expectedEngines: lifecycleStart?.engineSelectionRequested || [],
+        deadlineAtMs: drain.deadlineAtMs
+      });
+      const strictSession = { sessionId: ptkSessionId, sessionScope: 'current-tab' };
+      let recoveredStop = null;
+      let recoveredStopStatus = null;
+      let recoveredExport = null;
+      const failedRecovery = reason => ({
+        available: true,
+        exported: false,
+        collected: false,
+        reason,
+        lifecycle: ptkLifecycleFromResults({
+          lifecycleStart,
+          stopped: recoveredStop,
+          stopStatus: recoveredStopStatus,
+          exported: recoveredExport,
+          exportAttempts: recoveredExport ? [recoveredExport] : [],
+          findings: [],
+          drain,
+          reason
+        }),
+        validity: {
+          valid: false,
+          status: 'invalid_no_findings_export',
+          hasPtkBridge: true,
+          hasFindingsExport: false,
+          findingsCount: 0,
+          reason
+        }
+      });
+      if (!recovered.ok) return failedRecovery(recovered.reason || 'owner_recovery_failed');
+
+      if (recovered.state === 'running') {
+        recoveredStop = await stopPtkScan(page, {
+          ...(config.ptk || {}),
+          waitForBridge: false,
+          singleAttempt: true,
+          timeoutMs: Math.max(1, Math.min(ptkOperationTimeoutMs(config), recovered.deadlineAtMs - Date.now())),
+          stopOptions: { ...strictSession, wait: false, immediateAnalysis: config.ptk.immediateAnalysis }
+        }).catch(error => ({ available: true, stopped: false, reason: error.message }));
+      }
+      // A lost Stop reply might still mean Stop began. Observe the exact owner;
+      // never issue a second Stop in this recovery path.
+      recoveredStopStatus = await waitForPtkScanStop(page, config, logger, strictSession, {
+        strictOwner: true,
+        expectedEngines: lifecycleStart?.engineSelectionRequested || [],
+        deadlineAtMs: recovered.deadlineAtMs
+      });
+      if (!recoveredStopStatus.completed) return failedRecovery(recoveredStopStatus.reason || 'owner_stop_unverified');
+      if (Date.now() >= recovered.deadlineAtMs) return failedRecovery('owner_recovery_deadline_expired');
+
+      const ownerExport = await runOwnerDeadlineTask(() => exportPtkEvidence(page, {
+        ...(config.ptk || {}),
+        waitForBridge: false,
+        timeoutMs: Math.max(1, recovered.deadlineAtMs - Date.now()),
+        retrievalTimeoutMs: Math.max(1, recovered.deadlineAtMs - Date.now()),
+        statusOptions: strictSession,
+        findingsOptions: { ...strictSession, limit: Number(config.ptk.findingsLimit || config.ptk.limit || 100) },
+        exportOptions: {
+          ...strictSession,
+          engine: config.ptk.engine || 'ALL',
+          transfer: config.ptk.transfer || 'retrieval-plan',
+          allowChunked: true,
+          maxExportBytes: 1,
+          includeSecrets: false
+        }
+      }), recovered.deadlineAtMs);
+      if (!ownerExport.completed) return failedRecovery('owner_recovery_deadline_expired');
+      if (ownerExport.error) return failedRecovery(ownerExport.error.message || 'owner_export_failed');
+      recoveredExport = ownerExport.value;
+      if (!ptkExportIsUsable(recoveredExport)) return failedRecovery(recoveredExport?.reason || 'owner_export_unusable');
+      const safeEvidence = redactValues.length
+        ? require('../evidence/ptkEvidenceAdapter.cjs').redactPtkSecretsWithValues(recoveredExport.evidence, redactValues)
+        : recoveredExport.evidence;
+      const adapted = adaptPtkEvidence(safeEvidence);
+      const findings = summarizeFindings(safeEvidence);
+      applyFindingsCountToTelemetry(telemetry, safeEvidence);
+      return {
+        available: true,
+        exported: true,
+        collected: true,
+        bridge: recoveredExport.bridge,
+        lifecycle: ptkLifecycleFromResults({
+          lifecycleStart,
+          stopped: recoveredStop,
+          stopStatus: recoveredStopStatus,
+          exported: recoveredExport,
+          exportAttempts: [recoveredExport],
+          findings: recoveredExport.findings || [],
+          drain
+        }),
+        validity: recoveredExport.validity,
+        counts: adapted.counts,
+        findings,
+        evidence: safeEvidence
+      };
+    }
     let evidencePage = preferStatusPage || ptkDrainUsedStatusPage(drain) ? await ensurePtkOperationPage() : page;
     const tagExportAttempt = (result, stage) => {
       if (!result || typeof result !== 'object') return result;
@@ -1503,6 +1607,7 @@ async function drainPtkBeforeStop(page, config = {}, logger = null, telemetry = 
     reason: 'ptk_drain_started'
   });
   let drained;
+  const deadlineAtMs = Date.now() + policy.timeoutMs;
   try {
     drained = await pollPtkDrainStatus({
       mode: policy.mode,
@@ -1517,6 +1622,7 @@ async function drainPtkBeforeStop(page, config = {}, logger = null, telemetry = 
   } finally {
     await statusReader.close();
   }
+  drained = { ...drained, deadlineAtMs };
   if (logger && typeof logger.debug === 'function') logger.debug('PTK drain result', drained.status, drained.reason || '');
   if (telemetry) telemetry.event('ptk.drain.end', {
     mode: drained.mode,
@@ -1690,6 +1796,8 @@ function createPtkDrainStatusReader({ page, config = {}, bridge = null, statusOp
             }
           : {
               ...retry,
+              ...(retry?.transportCause || result.transportCause
+                ? { transportCause: retry?.transportCause || result.transportCause } : {}),
               staleBridgeFailure: {
                 reason: result.reason || result.error || null,
                 invocation: result.invocation || null
@@ -1932,6 +2040,20 @@ async function pollPtkDrainStatus({ mode = 'off', timeoutMs = 0, intervalMs = 50
       break;
     }
     classification = classifyPtkDrainStatus(latest && latest.status !== undefined ? latest.status : latest);
+    if (latest?.transportCause === 'extension_context_invalidated') {
+      return {
+        mode,
+        status: 'unavailable',
+        timedOut: false,
+        timeoutMs,
+        elapsedMs: Math.max(0, now() - startedAtMs),
+        polls,
+        latest,
+        classification,
+        transportCause: latest.transportCause,
+        reason: latest.transportCause
+      };
+    }
     if (typeof onPoll === 'function') onPoll({
       mode,
       status: 'running',
@@ -2158,9 +2280,10 @@ function classifyPtkDrainStatus(status = null) {
   };
 }
 
-async function waitForPtkScanStop(page, config = {}, logger = null, statusOptions = {}) {
+async function waitForPtkScanStop(page, config = {}, logger = null, statusOptions = {}, controls = {}) {
   const { readPtkStatus } = require('../browser/ptkBridge.cjs');
-  const deadline = Date.now() + ptkExportDrainMs(config);
+  const deadline = Math.min(Date.now() + ptkExportDrainMs(config),
+    Number.isFinite(Number(controls.deadlineAtMs)) ? Number(controls.deadlineAtMs) : Infinity);
   let latest = null;
   while (Date.now() <= deadline) {
     latest = await readPtkStatusWithinDeadline({
@@ -2168,6 +2291,7 @@ async function waitForPtkScanStop(page, config = {}, logger = null, statusOption
       readStatus: () => readPtkStatus(page, {
         ...(config.ptk || {}),
         timeoutMs: ptkOperationTimeoutMs(config),
+        requireSessionStatus: controls.strictOwner === true,
         statusOptions
       })
     });
@@ -2176,10 +2300,15 @@ async function waitForPtkScanStop(page, config = {}, logger = null, statusOption
     const native = unwrapPtkStatus(latest);
     const sast = Object.entries(native && native.engines || {}).find(([name]) => name.toUpperCase() === 'SAST');
     const sastUnsettled = sast && !classifyPtkDrainStatus({ engines: { SAST: sast[1] } }).complete;
-    const foreignSession = statusOptions.sessionId && native && native.sessionId && native.sessionId !== statusOptions.sessionId;
-    if (!foreignSession && (status === 'error' || status === 'none' || status === 'completed' && !sastUnsettled)) {
+    const foreignSession = controls.strictOwner === true && statusOptions.sessionId
+      ? latest?.ok !== true || !native || native.sessionId !== statusOptions.sessionId
+        || (controls.expectedEngines || []).some(name => !Object.keys(native.engines || {})
+          .some(key => key.toUpperCase() === String(name).toUpperCase()))
+      : statusOptions.sessionId && native && native.sessionId && native.sessionId !== statusOptions.sessionId;
+    if (!foreignSession && (status === 'error' || status === 'none' && controls.strictOwner !== true
+      || status === 'completed' && !sastUnsettled)) {
       return {
-        completed: status === 'completed' || status === 'none',
+        completed: status === 'completed' || status === 'none' && controls.strictOwner !== true,
         status,
         latest,
         reason: status

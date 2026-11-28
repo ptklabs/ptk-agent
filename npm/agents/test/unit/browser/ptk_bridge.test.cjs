@@ -143,6 +143,39 @@ test('PTK bridge forwards immediate analysis stop option', async () => {
   assert.equal(calls[0].immediateAnalysis, false);
 });
 
+test('PTK status preserves the exact invalidated-context cause without promoting an empty reply', async () => {
+  const invalidated = createMockPage({ PTK_AGENT: {
+    scanStatus: () => ({ ok: false, error: 'automation_background_no_response',
+      transportCause: 'extension_context_invalidated' })
+  } });
+  const failed = await readPtkStatus(invalidated, { requireSessionStatus: true,
+    statusOptions: { sessionId: 'owned', sessionScope: 'current-tab' } });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.transportCause, 'extension_context_invalidated');
+
+  const generic = createMockPage({ PTK_AGENT: {
+    scanStatus: () => ({ ok: false, error: 'automation_background_no_response' })
+  } });
+  const ordinary = await readPtkStatus(generic, { requireSessionStatus: true,
+    statusOptions: { sessionId: 'owned', sessionScope: 'current-tab' } });
+  assert.equal(ordinary.ok, false);
+  assert.equal(ordinary.transportCause, undefined);
+});
+
+test('recovery Stop disables the lower-level fallback after one attempted call', async () => {
+  let agentStops = 0;
+  let automationStops = 0;
+  const page = createMockPage({
+    PTK_AGENT: { stopScan() { agentStops += 1; return { ok: false, error: 'reply_lost' } } },
+    PTK_AUTOMATION: { endSession() { automationStops += 1; return { ok: true, status: 'completed' } } }
+  });
+  const result = await stopPtkScan(page, { singleAttempt: true,
+    stopOptions: { sessionId: 'owned', sessionScope: 'current-tab', wait: false } });
+  assert.equal(result.stopped, false);
+  assert.equal(agentStops, 1);
+  assert.equal(automationStops, 0);
+});
+
 test('PTK bridge supports low-level PTK_AUTOMATION method names', async () => {
   const page = createMockPage({
     PTK_AUTOMATION: {
