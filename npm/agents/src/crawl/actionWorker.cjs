@@ -1,7 +1,7 @@
 'use strict';
 
 const { safeActions, isSafeAction } = require('../browser/actionModel.cjs');
-const { extractPageModel } = require('../browser/pageModel.cjs');
+const { extractPageModel, explicitScanDisabledSearchTerm } = require('../browser/pageModel.cjs');
 const { createEventCollector, observePage } = require('../browser/eventCollector.cjs');
 const { validateTransition } = require('../browser/transition.cjs');
 const { isStaticDocumentUrl, scopeFromConfig } = require('../browser/context.cjs');
@@ -21,6 +21,64 @@ function resolveActionBudgets(config = {}) {
   };
 }
 
+function isSemanticSearchAction(action = {}) {
+  return action.kind === 'type-search' && action.source === 'semantic-search-widget'
+    && Boolean(action.fieldSelector && action.activationSelector);
+}
+
+function searchQueryValue(url) {
+  try {
+    const parsed = new URL(url);
+    const hashQuery = parsed.hash.includes('?') ? parsed.hash.slice(parsed.hash.indexOf('?') + 1) : '';
+    for (const params of [parsed.searchParams, new URLSearchParams(hashQuery)]) {
+      for (const key of ['q', 'query', 'search', 'term']) {
+        if (params.has(key)) return params.get(key);
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+function classifySearchOutcome(after = {}, term = '') {
+  const expected = String(term || '').trim();
+  const text = String(after.visibleTextSummary || '');
+  const termInPageText = Boolean(expected && text.includes(expected));
+  const resultView = /\bsearch results?\b|\bresults? for\b|\bno (?:matching )?results?\b|\b0 results?\b/i.test(text);
+  const queryMatched = searchQueryValue(after.url) === expected;
+  const termSpecificHeading = Boolean(expected && (after.resultHeadings || []).some(heading =>
+    String(heading).includes(expected) && /\bsearch\b|\bresults?\b/i.test(String(heading))));
+  return {
+    status: termSpecificHeading || queryMatched && resultView ? 'verified' : 'unverified',
+    evidence: {
+      termInPageText,
+      queryMatched,
+      resultView,
+      termSpecificHeading
+    }
+  };
+}
+
+async function executeSemanticSearch(page, action, term, maxActionMs) {
+  if (!page || typeof page.locator !== 'function') throw new Error('semantic search needs browser locators');
+  const began = Date.now();
+  const remaining = () => Math.max(1, maxActionMs - (Date.now() - began));
+  const field = page.locator(action.fieldSelector).first();
+  const editable = typeof field.isEditable === 'function'
+    ? await field.isEditable({ timeout: remaining() }).catch(() => false)
+    : false;
+  if (!editable) {
+    await page.locator(action.activationSelector).first().click({ timeout: remaining() });
+  }
+  if (typeof page.waitForFunction === 'function') {
+    await page.waitForFunction(selector => {
+      const input = document.querySelector(selector);
+      return Boolean(input && !input.disabled && !input.readOnly && input.getClientRects().length);
+    }, action.fieldSelector, { timeout: remaining() });
+  }
+  await field.fill(term, { timeout: remaining() });
+  await field.press('Enter', { timeout: remaining() });
+}
+
 async function runActionWorker({ page, pageModel, actions, frontier, coverage, config, telemetry, logger, observe = null, modelExtractor = extractPageModel } = {}) {
   const budgets = resolveActionBudgets(config || {});
   const modelOptions = {
@@ -30,10 +88,12 @@ async function runActionWorker({ page, pageModel, actions, frontier, coverage, c
     browserProbe: config && config.browserProbe
   };
   const seedModel = pageModel || await modelExtractor(page, modelOptions);
-  const candidates = (actions || safeActions(seedModel))
+  const searchTerm = explicitScanDisabledSearchTerm(config);
+  const available = (actions || safeActions(seedModel))
     .filter(action => isSafeAction(action))
-    .filter(action => !shouldSuppressAction(config && config._siteMemory, action, seedModel.url, config))
-    .slice(0, budgets.maxActionsPerRoute);
+    .filter(action => !shouldSuppressAction(config && config._siteMemory, action, seedModel.url, config));
+  if (searchTerm) available.sort((left, right) => Number(isSemanticSearchAction(right)) - Number(isSemanticSearchAction(left)));
+  const candidates = available.slice(0, budgets.maxActionsPerRoute);
   const results = [];
   let noProgress = 0;
   for (const action of candidates) {
@@ -75,6 +135,7 @@ async function runActionWorker({ page, pageModel, actions, frontier, coverage, c
         logger
       });
       transition = validateTransition({ before, after, events: observation.events || observation, action });
+      if (searchTerm && isSemanticSearchAction(action)) transition.searchOutcome = classifySearchOutcome(after, searchTerm);
       const enqueued = enqueueActionDiscoveries({ frontier, action, before, after, observation });
       if (coverage) {
         for (const event of observation.events || []) coverage.recordEndpoint(event, before.url);
@@ -97,6 +158,9 @@ async function runActionWorker({ page, pageModel, actions, frontier, coverage, c
       if (collector) collector.stop();
       noProgress += 1;
       const blocked = isScopeGuardError(err);
+      if (searchTerm && isSemanticSearchAction(action) && coverage) {
+        coverage.recordAction(action, before && before.url, { searchOutcome: { status: 'failed', reason: 'action_error' } });
+      }
       let recovery = null;
       if (blocked) {
         if (coverage) coverage.recordBlockedAction(action, before && before.url, 'scope_guard', err.details || {});
@@ -172,6 +236,11 @@ async function executeSafeAction(page, action, maxActionMs, options = {}) {
   })) throw new Error(`Unsafe action refused: ${action.id || action.label}`);
   const scope = options.scope || scopeFromConfig(options.config || {});
   if (action.href) assertNavigationAllowed(action.href, { config: options.config || {}, scope, kind: 'action' });
+  const searchTerm = explicitScanDisabledSearchTerm(options.config || {});
+  if (searchTerm && isSemanticSearchAction(action)) {
+    await withTimeout(executeSemanticSearch(page, action, searchTerm, maxActionMs), maxActionMs, `search ${action.id}`);
+    return;
+  }
   if (page && typeof page.performAction === 'function') {
     await withTimeout(page.performAction(action, { timeout: maxActionMs }), maxActionMs, `action ${action.id}`);
     return;
@@ -234,6 +303,8 @@ function createActionWorker(defaults = {}) {
 }
 
 module.exports = {
+  classifySearchOutcome,
+  isSemanticSearchAction,
   createActionWorker,
   runActionWorker,
   runSafeActions: runActionWorker,

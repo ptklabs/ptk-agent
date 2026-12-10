@@ -172,10 +172,10 @@ async function crawlHandler(context = {}) {
   const { Frontier } = require('../crawl/frontier.cjs');
   const { Coverage } = require('../crawl/coverage.cjs');
   const { runRouteWorker } = require('../crawl/routeWorker.cjs');
-  const { runActionWorker } = require('../crawl/actionWorker.cjs');
+  const { runActionWorker, isSemanticSearchAction } = require('../crawl/actionWorker.cjs');
   const { buildAuthSurfaceSummary, buildSurfaceExplorerSummary, runSurfaceExplorer } = require('../crawl/surfaceExplorer.cjs');
   const { buildBrowserProbeSummary } = require('../browser/browserProbe.cjs');
-  const { extractPageModel } = require('../browser/pageModel.cjs');
+  const { extractPageModel, explicitScanDisabledSearchTerm } = require('../browser/pageModel.cjs');
   const { createFormAttemptLedger, hasValidationFeedback, runFormWorker } = require('../crawl/formWorker.cjs');
   const { createRouteLifecycleRecorder } = require('../crawl/routeLifecycle.cjs');
   const { withTimeout } = require('./budgets.cjs');
@@ -333,7 +333,9 @@ async function crawlHandler(context = {}) {
           recordEndpoints(siteMemory, routeResult.observation && routeResult.observation.events || [], routeResult.pageModel && routeResult.pageModel.url || route.url, config);
           let formResults = [];
           let surfaceResults = [];
-          if (!routeResult.terminalDocument && routeResult.ok && routeResult.pageModel && config.crawler.surfaceExplorer && config.crawler.surfaceExplorer.enabled !== false) {
+          const explicitSearchFirst = Boolean(explicitScanDisabledSearchTerm(config)
+            && routeResult.pageModel && (routeResult.pageModel.actions || []).some(isSemanticSearchAction));
+          if (!explicitSearchFirst && !routeResult.terminalDocument && routeResult.ok && routeResult.pageModel && config.crawler.surfaceExplorer && config.crawler.surfaceExplorer.enabled !== false) {
             if (!routeDeadline.hasBudget(config.crawler.surfaceExplorer.maxExpansionMs + config.crawler.maxObservationMs + 500)) {
               lifecycle.emit('surface_exploration_skipped', {
                 routeUrl: route.url,

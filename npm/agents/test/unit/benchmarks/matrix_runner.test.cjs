@@ -21,6 +21,7 @@ const {
   providerBaselineGate,
   renderMatrixMarkdown,
   runBenchmarkMatrix,
+  summarizeReleaseOutcome,
   scenarioFileForVariant,
   scenarioVariants,
   isProviderTimeoutReason,
@@ -309,8 +310,54 @@ test('matrix markdown uses required M13 columns and no-scenario status', () => {
     comparisons: []
   });
 
-  assert.match(markdown, /\| Target \| Mode \| Scenario \| AuthPreflight \| AuthFailureReason \| BaselineScenarioStatus \| BaselineScenarioFailureReason \| Routes \| Shapes \| Endpoints \| Forms \| ScenarioStatus \| FailedStep \| PTKBridge \| PTKLifecycle \| PTKScanStarted \| PTKExportBeforeStop \| ExportBeforeStopAttempted \| ExportBeforeStopSucceeded \| ExportRecoveredAfterStop \| ExportFailureBeforeStop \| PTKExported .* AgentFailureReason \| ProviderTimedOut \| PostBaselineTimedOut \| RiskyActions .* RowFinalizationStatus \| Duration \| Result \|/);
-  assert.match(markdown, /\| juice-shop \| no-agent \| none \| {2}\| {2}\| {2}\| {2}\| 40 \| 18 \| 70 \| 7 \| not-run .* 0\/0\/0\/0 .* 1234 \| pass: completed \|/);
+  assert.match(markdown, /\| Target \| Mode \| Scenario \| ReleaseVerdict \| AuthPreflight \| AuthFailureReason \| BaselineScenarioStatus \| BaselineScenarioFailureReason \| Routes \| Shapes \| Endpoints \| Forms \| ScenarioStatus \| FailedStep \| PTKBridge \| PTKLifecycle \| PTKScanStarted \| PTKExportBeforeStop \| ExportBeforeStopAttempted \| ExportBeforeStopSucceeded \| ExportRecoveredAfterStop \| ExportFailureBeforeStop \| PTKExported .* AgentFailureReason \| ProviderTimedOut \| PostBaselineTimedOut \| RiskyActions .* RowFinalizationStatus \| Duration \| JourneyResult \|/);
+  assert.match(markdown, /\| juice-shop \| no-agent \| none \| FAIL \| {2}\| {2}\| {2}\| {2}\| 40 \| 18 \| 70 \| 7 \| not-run .* 0\/0\/0\/0 .* 1234 \| pass: completed \|/);
+  const [header, delimiter, row] = markdown.split('\n').filter(line => line.startsWith('|'));
+  assert.equal(header.split('|').length, delimiter.split('|').length);
+  assert.equal(header.split('|').length, row.split('|').length);
+});
+
+test('release verdict keeps journey, provider, physical Stop and export separate', () => {
+  const clean = {
+    mode: 'codex-default', ok: true, status: 'completed', agent: { status: 'completed' },
+    ptkLifecycle: {
+      planningDrain: { status: 'completed' }, drain: { status: 'completed' },
+      scanStopped: true, exported: true, exportRetrievalResolved: true, engineIncomplete: false,
+      engineParticipation: Object.fromEntries(['DAST', 'IAST', 'SAST'].map(name =>
+        [name, { evidence: true, runningObserved: true, failedObserved: false }]))
+    },
+    ptkValidity: { valid: true },
+    findingQualityGate: { applicable: true, passed: true, status: 'passed' }
+  };
+  assert.deepEqual(summarizeReleaseOutcome(clean), {
+    verdict: 'PASS', reasons: [], journey: 'completed', provider: 'completed',
+    planningDrain: 'completed', finalDrain: 'completed', physicalStop: 'observed_stopped',
+    strictStop: true, export: 'valid_retrieved'
+  });
+
+  const failedPlanning = structuredClone(clean);
+  failedPlanning.ptkLifecycle.planningDrain.status = 'failed';
+  assert.equal(summarizeReleaseOutcome(failedPlanning).verdict, 'FAIL');
+  assert.deepEqual(summarizeReleaseOutcome(failedPlanning).reasons, ['planning_drain_incomplete']);
+
+  const partial = structuredClone(clean);
+  partial.ptkLifecycle.scanStopped = false;
+  partial.ptkLifecycle.engineIncomplete = true;
+  partial.ptkLifecycle.engineParticipation.SAST.failedObserved = true;
+  partial.ptkLifecycle.attackCompletion = { engines: Object.fromEntries(
+    ['DAST', 'IAST', 'SAST'].map(name => [name, { status: 'stopped' }])) };
+  const partialOutcome = summarizeReleaseOutcome(partial);
+  assert.equal(partialOutcome.verdict, 'FAIL');
+  assert.equal(partialOutcome.physicalStop, 'observed_stopped');
+  assert.equal(partialOutcome.export, 'valid_retrieved');
+  assert.equal(partialOutcome.strictStop, false);
+  assert(partialOutcome.reasons.includes('strict_stop_incomplete'));
+  assert(partialOutcome.reasons.includes('engine_incomplete'));
+  assert(partialOutcome.reasons.includes('sast_engine_failed'));
+
+  const skipped = summarizeReleaseOutcome({ mode: 'opencode-default', status: 'skipped_baseline_missing', ok: false });
+  assert.equal(skipped.verdict, 'UNVERIFIED');
+  assert.deepEqual(skipped.reasons, ['row_not_executed']);
 });
 
 test('matrix comparisons are grouped by target and scenario variant', () => {

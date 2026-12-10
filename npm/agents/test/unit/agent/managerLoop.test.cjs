@@ -1493,7 +1493,7 @@ test('codex provider can be constructed for GPT-5.3-Codex-Spark without executin
 
 test('opencode provider surfaces error logs and classifies provider availability failures', () => {
   const args = buildOpencodeArgs({ model: 'opencode/big-pickle', prompt: 'return json' });
-  assert.deepEqual(args.slice(0, 9), ['--pure', '--print-logs', '--log-level', 'ERROR', 'run', '--agent', 'plan', '--title', 'ptk-agent-provider']);
+  assert.deepEqual(args.slice(0, 9), ['--standalone', '--print-logs', '--log-level', 'error', 'run', '--agent', 'plan', '--title', 'ptk-agent-provider']);
   assert.equal(args.includes('opencode/big-pickle'), true);
   assert.equal(args.indexOf('--title') < args.indexOf('-m'), true);
   assert.equal(args.indexOf('--agent') < args.indexOf('-m'), true);

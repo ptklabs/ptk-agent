@@ -388,7 +388,7 @@ function buildMatrixResult({
   const agentFailureReason = agentComparisonStopReason({ ...result, agent });
   const providerTimedOut = isProviderTimeoutReason(agentFailureReason, result && result.error);
   const postBaselineTimedOut = isPostBaselineTimeoutReason(agentFailureReason, result && (result.status || result.error));
-  return {
+  const row = {
     target: target.id,
     mode: mode.id,
     scenario: scenarioVariant.label,
@@ -424,6 +424,53 @@ function buildMatrixResult({
     providerTimedOut,
     postBaselineTimedOut,
     rowFinalizationStatus
+  };
+  row.releaseOutcome = summarizeReleaseOutcome(row);
+  return row;
+}
+
+function summarizeReleaseOutcome(row = {}) {
+  const lifecycle = row.ptkLifecycle || {};
+  const validity = row.ptkValidity || {};
+  const gate = row.findingQualityGate || {};
+  const provider = row.mode === 'no-agent' ? 'not_applicable' : row.agent?.status || 'unverified';
+  const completionEngines = lifecycle.attackCompletion?.engines || {};
+  const stoppedByEngine = BENCHMARK_ENGINE_NAMES.every(name =>
+    String(completionEngines[name]?.status || completionEngines[name.toLowerCase()]?.status || '').toLowerCase() === 'stopped');
+  const physicalStop = lifecycle.scanStopped === true || stoppedByEngine ? 'observed_stopped' : 'unverified';
+  const exportOutcome = lifecycle.exported === true && lifecycle.exportRetrievalResolved === true
+    && validity.valid === true ? 'valid_retrieved' : 'unverified';
+  const planningDrain = lifecycle.planningDrain?.status || 'not_applicable';
+  const finalDrain = lifecycle.drain?.status || 'unverified';
+  const unexecuted = /^(?:skipped_|invalid_auth_)/.test(String(row.status || ''));
+  const issues = [];
+  if (row.ok !== true || row.status !== 'completed') issues.push('journey_not_completed');
+  if (provider !== 'not_applicable' && provider !== 'completed') issues.push('provider_not_completed');
+  if (planningDrain !== 'not_applicable' && planningDrain !== 'completed') issues.push('planning_drain_incomplete');
+  if (finalDrain !== 'completed') issues.push('final_drain_incomplete');
+  if (physicalStop !== 'observed_stopped') issues.push('physical_stop_unverified');
+  if (lifecycle.scanStopped !== true) issues.push('strict_stop_incomplete');
+  if (lifecycle.engineIncomplete === true) issues.push('engine_incomplete');
+  for (const name of BENCHMARK_ENGINE_NAMES) {
+    const participation = lifecycle.engineParticipation?.[name];
+    if (participation?.evidence !== true || participation.runningObserved !== true) {
+      issues.push(`${name.toLowerCase()}_participation_unverified`);
+    } else if (participation.failedObserved === true) {
+      issues.push(`${name.toLowerCase()}_engine_failed`);
+    }
+  }
+  if (exportOutcome !== 'valid_retrieved') issues.push('export_not_verified');
+  if (gate.applicable === true && gate.passed !== true && gate.status !== 'passed') issues.push('required_findings_incomplete');
+  return {
+    verdict: unexecuted ? 'UNVERIFIED' : issues.length ? 'FAIL' : 'PASS',
+    reasons: unexecuted ? ['row_not_executed'] : issues,
+    journey: row.status || 'unverified',
+    provider,
+    planningDrain,
+    finalDrain,
+    physicalStop,
+    strictStop: lifecycle.scanStopped === true,
+    export: exportOutcome
   };
 }
 
@@ -1315,15 +1362,18 @@ function renderMatrixMarkdown(artifact) {
     '',
     `Generated: ${artifact.generatedAt}`,
     '',
-    '| Target | Mode | Scenario | AuthPreflight | AuthFailureReason | BaselineScenarioStatus | BaselineScenarioFailureReason | Routes | Shapes | Endpoints | Forms | ScenarioStatus | FailedStep | PTKBridge | PTKLifecycle | PTKScanStarted | PTKExportBeforeStop | ExportBeforeStopAttempted | ExportBeforeStopSucceeded | ExportRecoveredAfterStop | ExportFailureBeforeStop | PTKExported | PTKLookupSource | ExportLookupSource | ExportRetrievalResolved | ExportValiditySource | FindingsApiFallbackUsed | PTKInconsistencies | DASTState | IASTState | SASTState | SASTCollectionState | SASTAnalysisState | EngineIncomplete | ExportFailureReason | FindingsValid | Findings | UniqueFindings | RequiredFindingsGate | MissingRequiredFindings | AgentMaxTurns | AgentTurns | AgentExecutedSteps | AgentCoverageDelta | AgentAddedRoutes | AgentAddedEndpoints | AgentAddedUniqueFindings | AgentLostUniqueFindings | AgentRegression | AgentSkipReason | AgentFailureReason | ProviderTimedOut | PostBaselineTimedOut | RiskyActions | AttackCompletion | AttackCancelled | RowFinalizationStatus | Duration | Result |',
-    '|---|---|---|---|---|---|---|---:|---:|---:|---:|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---:|---:|---|---|---:|---:|---:|---|---:|---:|---:|---:|---|---|---|---|---:|---|---:|---|---:|---|'
+    '| Target | Mode | Scenario | ReleaseVerdict | AuthPreflight | AuthFailureReason | BaselineScenarioStatus | BaselineScenarioFailureReason | Routes | Shapes | Endpoints | Forms | ScenarioStatus | FailedStep | PTKBridge | PTKLifecycle | PTKScanStarted | PTKExportBeforeStop | ExportBeforeStopAttempted | ExportBeforeStopSucceeded | ExportRecoveredAfterStop | ExportFailureBeforeStop | PTKExported | PTKLookupSource | ExportLookupSource | ExportRetrievalResolved | ExportValiditySource | FindingsApiFallbackUsed | PTKInconsistencies | DASTState | IASTState | SASTState | SASTCollectionState | SASTAnalysisState | EngineIncomplete | ExportFailureReason | FindingsValid | Findings | UniqueFindings | RequiredFindingsGate | MissingRequiredFindings | AgentMaxTurns | AgentTurns | AgentExecutedSteps | AgentCoverageDelta | AgentAddedRoutes | AgentAddedEndpoints | AgentAddedUniqueFindings | AgentLostUniqueFindings | AgentRegression | AgentSkipReason | AgentFailureReason | ProviderTimedOut | PostBaselineTimedOut | RiskyActions | AttackCompletion | AttackCancelled | RowFinalizationStatus | Duration | JourneyResult |',
+    '|---|---|---|---|---|---|---|---|---:|---:|---:|---:|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---:|---:|---|---|---:|---:|---:|---|---:|---:|---:|---:|---|---|---|---|---:|---|---:|---|---:|---|'
   ];
+  // Keep the delimiter count tied to the header when a report field is added.
+  lines[5] = `|${lines[4].split('|').slice(1, -1).map(() => '---').join('|')}|`;
   for (const result of artifact.results) {
     const c = result.coverageSummary || {};
     const scenario = result.scenarioStatus || {};
     const validity = result.ptkValidity || {};
     const bridge = result.ptkBridge || {};
     const lifecycle = result.ptkLifecycle || {};
+    const release = result.releaseOutcome || summarizeReleaseOutcome(result);
     const findings = result.findings || {};
     const requiredGate = result.findingQualityGate || {};
     const agent = result.agent || {};
@@ -1355,7 +1405,7 @@ function renderMatrixMarkdown(artifact) {
       result.status || '',
       result.error || scenario.failureReason || validity.reason || ''
     ].filter(Boolean).join(': ');
-    lines.push(`| ${cell(result.target)} | ${cell(result.mode)} | ${cell(result.scenario || '')} | ${cell(authPreflight.classification || '')} | ${cell(result.authFailureReason || '')} | ${cell(result.baselineScenarioStatus || '')} | ${cell(result.baselineScenarioFailureReason || '')} | ${c.routesVisited || 0} | ${c.routeShapes || 0} | ${c.endpointsObserved || 0} | ${c.formsDiscovered || 0} | ${cell(scenarioStatus)} | ${cell(scenario.failedStep || '')} | ${cell(ptkBridge)} | ${cell(lifecycle.lifecycleStatus || '')} | ${lifecycle.scanStarted ? 'yes' : 'no'} | ${lifecycle.exportBeforeStop ? 'yes' : 'no'} | ${lifecycle.exportBeforeStopAttempted ? 'yes' : 'no'} | ${lifecycle.exportBeforeStopSucceeded ? 'yes' : 'no'} | ${lifecycle.exportRecoveredAfterStop ? 'yes' : 'no'} | ${lifecycle.exportFailureBeforeStop ? 'yes' : 'no'} | ${lifecycle.exported ? 'yes' : 'no'} | ${cell(lifecycle.ptkLookupSource || '')} | ${cell(lifecycle.exportLookupSource || '')} | ${lifecycle.exportRetrievalResolved ? 'yes' : 'no'} | ${cell(lifecycle.exportValiditySource || '')} | ${lifecycle.findingsApiFallbackUsed ? 'yes' : 'no'} | ${cell((lifecycle.ptkInconsistencies || lifecycle.inconsistencies || []).join(','))} | ${cell(lifecycle.dastState || '')} | ${cell(lifecycle.iastState || '')} | ${cell(lifecycle.sastState || '')} | ${cell(lifecycle.sastCollectionState || '')} | ${cell(lifecycle.sastAnalysisState || '')} | ${lifecycle.engineIncomplete ? 'yes' : 'no'} | ${cell(lifecycle.exportFailureReason || '')} | ${validity.valid ? 'yes' : 'no'} | ${findings.count || validity.findingsCount || 0} | ${findings.uniqueFindings || 0} | ${cell(requiredGate.status || '')} | ${cell((requiredGate.missing || []).join(','))} | ${result.agentEffectiveMaxTurns || ''} | ${(agent.turns || []).length || 0} | ${executedSteps} | ${cell(agentDeltaText)} | ${agentDelta.routes || 0} | ${agentDelta.endpoints || 0} | ${findingDiff.agentAddedUniqueFindings || agentDelta.findings || 0} | ${findingDiff.agentLostUniqueFindings || 0} | ${findingDiff.agentRegression ? 'yes' : 'no'} | ${cell(agentReason || '')} | ${cell(agent.status === 'provider_failed' || agent.status === 'failed' ? agentReason || agent.result && agent.result.reason || '' : '')} | ${providerTimedOut ? 'yes' : 'no'} | ${postBaselineTimedOut ? 'yes' : 'no'} | ${riskyActions} | ${cell(attackStatus)} | ${lifecycle.attackCancelled || 0} | ${cell(result.rowFinalizationStatus || '')} | ${result.durationMs || 0} | ${cell(resultText)} |`);
+    lines.push(`| ${cell(result.target)} | ${cell(result.mode)} | ${cell(result.scenario || '')} | ${cell(release.verdict)} | ${cell(authPreflight.classification || '')} | ${cell(result.authFailureReason || '')} | ${cell(result.baselineScenarioStatus || '')} | ${cell(result.baselineScenarioFailureReason || '')} | ${c.routesVisited || 0} | ${c.routeShapes || 0} | ${c.endpointsObserved || 0} | ${c.formsDiscovered || 0} | ${cell(scenarioStatus)} | ${cell(scenario.failedStep || '')} | ${cell(ptkBridge)} | ${cell(lifecycle.lifecycleStatus || '')} | ${lifecycle.scanStarted ? 'yes' : 'no'} | ${lifecycle.exportBeforeStop ? 'yes' : 'no'} | ${lifecycle.exportBeforeStopAttempted ? 'yes' : 'no'} | ${lifecycle.exportBeforeStopSucceeded ? 'yes' : 'no'} | ${lifecycle.exportRecoveredAfterStop ? 'yes' : 'no'} | ${lifecycle.exportFailureBeforeStop ? 'yes' : 'no'} | ${lifecycle.exported ? 'yes' : 'no'} | ${cell(lifecycle.ptkLookupSource || '')} | ${cell(lifecycle.exportLookupSource || '')} | ${lifecycle.exportRetrievalResolved ? 'yes' : 'no'} | ${cell(lifecycle.exportValiditySource || '')} | ${lifecycle.findingsApiFallbackUsed ? 'yes' : 'no'} | ${cell((lifecycle.ptkInconsistencies || lifecycle.inconsistencies || []).join(','))} | ${cell(lifecycle.dastState || '')} | ${cell(lifecycle.iastState || '')} | ${cell(lifecycle.sastState || '')} | ${cell(lifecycle.sastCollectionState || '')} | ${cell(lifecycle.sastAnalysisState || '')} | ${lifecycle.engineIncomplete ? 'yes' : 'no'} | ${cell(lifecycle.exportFailureReason || '')} | ${validity.valid ? 'yes' : 'no'} | ${findings.count || validity.findingsCount || 0} | ${findings.uniqueFindings || 0} | ${cell(requiredGate.status || '')} | ${cell((requiredGate.missing || []).join(','))} | ${result.agentEffectiveMaxTurns || ''} | ${(agent.turns || []).length || 0} | ${executedSteps} | ${cell(agentDeltaText)} | ${agentDelta.routes || 0} | ${agentDelta.endpoints || 0} | ${findingDiff.agentAddedUniqueFindings || agentDelta.findings || 0} | ${findingDiff.agentLostUniqueFindings || 0} | ${findingDiff.agentRegression ? 'yes' : 'no'} | ${cell(agentReason || '')} | ${cell(agent.status === 'provider_failed' || agent.status === 'failed' ? agentReason || agent.result && agent.result.reason || '' : '')} | ${providerTimedOut ? 'yes' : 'no'} | ${postBaselineTimedOut ? 'yes' : 'no'} | ${riskyActions} | ${cell(attackStatus)} | ${lifecycle.attackCancelled || 0} | ${cell(result.rowFinalizationStatus || '')} | ${result.durationMs || 0} | ${cell(resultText)} |`);
   }
   if (artifact.comparisons.length) {
     lines.push('', '## Comparisons', '');
@@ -1414,6 +1464,7 @@ module.exports = {
   renderMatrixMarkdown,
   scenarioFileForVariant,
   summarizePtkLifecycle,
+  summarizeReleaseOutcome,
   summarizePtkBridge,
   summarizePtkFindings,
   summarizePtkValidity,

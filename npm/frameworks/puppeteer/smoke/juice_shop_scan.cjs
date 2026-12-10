@@ -385,6 +385,16 @@ async function searchFor(page, config) {
     "button[aria-label='Search']",
     '.mat-search_icon-search'
   ], 'search button');
+  // Juice Shop creates the input before its expansion animation gives it a
+  // clickable width. Puppeteer's ElementHandle.click() does not wait for that.
+  await page.waitForFunction(() => {
+    const input = document.querySelector('#searchQuery input');
+    if (!input || input.disabled) return false;
+    const rect = input.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return hit === input || input.contains(hit);
+  }, { timeout: 5000 });
   await typeRequired(page, [
     'input#searchQuery',
     '#searchQuery input',
@@ -393,7 +403,13 @@ async function searchFor(page, config) {
     "input[type='search']"
   ], config.searchTerm, 'search input');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(() => location.hash.includes('/search'), { timeout: 15000 });
+  await page.waitForFunction(searchOutcomeApplied, { timeout: 15000 }, config.searchTerm);
+}
+
+function searchOutcomeApplied(expected) {
+  const [route, query = ''] = String(location.hash || '').split('?');
+  return route === '#/search' && new URLSearchParams(query).get('q') === expected
+    && document.querySelector('#searchValue')?.textContent?.includes(expected) === true;
 }
 
 async function runUserFlow(page, config) {
@@ -557,7 +573,11 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error && error.stack ? error.stack : error);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error && error.stack ? error.stack : error);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { searchFor, searchOutcomeApplied };

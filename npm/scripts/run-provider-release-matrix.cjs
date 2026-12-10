@@ -332,6 +332,17 @@ async function runRow(row, context) {
     });
   } catch (error) {
     failure = error;
+    // withPtkScan includes its exact owner result on a failed Stop. Retain
+    // observations made before that failure; they are not a release PASS.
+    const failedResult = error && error.result;
+    if (failedResult && failedResult.scanStarted === true
+      && typeof failedResult.session?.sessionId === 'string' && failedResult.session.sessionId) {
+      scanSummary = {
+        result: failedResult,
+        participation: failedResult.journeyResult?.gate || null,
+        findingsCount: findingsFromPayload(bestPayload(failedResult, 'findings')).length
+      };
+    }
     const inspectExtensionRuntime = provider.inspectBrowserStackExtensionRuntime || provider.inspectSteelExtensionRuntime;
     if (connection && typeof inspectExtensionRuntime === 'function') {
       providerRuntimeDiagnostics = await inspectExtensionRuntime(connection);
@@ -353,7 +364,9 @@ async function runRow(row, context) {
   }
 
   const result = scanSummary && scanSummary.result;
-  const progress = bestPayload(result, 'progress');
+  const observedProgress = bestPayload(result, 'progress');
+  const progress = observedProgress && observedProgress.sessionId
+    && observedProgress.sessionId !== result?.session?.sessionId ? null : observedProgress;
   const engines = engineEvidence(progress);
   const allObserved = REQUIRED_ENGINES.every((engine) => engines[engine].observed);
   const noEngineFailures = REQUIRED_ENGINES.every((engine) => !engines[engine].failed);
@@ -394,8 +407,8 @@ async function runRow(row, context) {
     exportSucceeded: exported,
     scopeStatus: result && result.scanStartUrl && new URL(result.scanStartUrl).origin === new URL(context.targetUrl).origin ? 'pass' : 'not_proven',
     cleanup,
-    failureClass: failure ? classifyFailure(failure) : null,
-    failure: failure ? { message: failure.message || String(failure), code: failure.code || null } : null
+    failureClass: failure ? result?.stopError?.code === 'PTK_STOP_FAILED' ? 'stop_failed' : classifyFailure(failure) : null,
+    failure: failure ? { message: failure.message || String(failure), code: failure.code || result?.stopError?.code || null } : null
   };
   summary.redactionAuditPassed = !containsSecret(summary);
   summary.status = !failure && result && result.ok && participationPassed && allObserved && noEngineFailures && completionEvidence !== 'none' && exported && cleanup.succeeded && summary.redactionAuditPassed

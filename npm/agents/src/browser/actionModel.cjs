@@ -121,6 +121,8 @@ function normalizeAction(rawAction, index = 0, options = {}) {
     href: raw.href || raw.url || null,
     routeTarget: raw.routeTarget || raw.dataRoute || null,
     selector,
+    fieldSelector: raw.fieldSelector || null,
+    activationSelector: raw.activationSelector || null,
     formId: raw.formId || null,
     riskTier,
     safe: isSafeAction({ kind, riskTier }, options),

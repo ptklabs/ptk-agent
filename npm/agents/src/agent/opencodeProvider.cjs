@@ -77,7 +77,7 @@ function choiceFromOpencodeResult(result = {}) {
 }
 
 function buildOpencodeArgs({ model = null, prompt = '' } = {}) {
-  const args = ['--pure', '--print-logs', '--log-level', 'ERROR', 'run', '--agent', 'plan', '--title', OPENCODE_RUN_TITLE];
+  const args = ['--standalone', '--print-logs', '--log-level', 'error', 'run', '--agent', 'plan', '--title', OPENCODE_RUN_TITLE];
   if (model) args.push('-m', model);
   args.push(prompt);
   return args;

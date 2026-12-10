@@ -3,6 +3,13 @@
 const { compactText, normalizeActions, stableHash } = require('./actionModel.cjs');
 const { locatorPlanFromControl, locatorPlanFromField } = require('./locatorResolver.cjs');
 
+function explicitScanDisabledSearchTerm(config = {}) {
+  if (!config.ptk || config.ptk.enabled !== false) return null;
+  if (!config.engines || !['dast', 'iast', 'sast', 'sca'].every(engine => config.engines[engine] && config.engines[engine].enabled === false)) return null;
+  const term = config.profile && config.profile.searchTerms && config.profile.searchTerms[0];
+  return typeof term === 'string' && term.trim() ? term.trim() : null;
+}
+
 function isSpaHashRoute(hash) {
   const value = String(hash || '');
   if (!value) return false;
@@ -237,6 +244,9 @@ function normalizePageModel(raw, options = {}) {
     forms,
     actions: [...(raw.actions || []), ...probeActionControls],
     visibleTextSummary: summarizeVisibleText(raw.visibleTextSummary || raw.visibleText || raw.text || '', options.maxVisibleTextChars || 1200),
+    ...(Array.isArray(raw.resultHeadings) ? {
+      resultHeadings: raw.resultHeadings.map(text => compactText(text, 180)).filter(Boolean).slice(0, 20)
+    } : {}),
     authSignals: raw.authSignals || deriveAuthSignals(raw, forms, links),
     blockers: deriveBlockers(raw),
     routeCandidates: routeCandidatesSource.length ? routeCandidatesSource : probeRoutes,
@@ -304,7 +314,7 @@ async function extractPageSnapshot(page, options = {}) {
   }
   if (page && page.__snapshot) return probeSnapshot ? { ...page.__snapshot, probeSnapshot } : page.__snapshot;
   if (!page || typeof page.evaluate !== 'function') return { url: '', title: '', links: [], forms: [], actions: [] };
-  const snapshot = await page.evaluate(() => {
+  const snapshot = await page.evaluate((semanticSearchEnabled) => {
     const cssEscape = value => {
       if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(String(value));
       const input = String(value ?? '');
@@ -448,6 +458,27 @@ async function extractPageSnapshot(page, options = {}) {
         });
       }
     }
+    const semanticSearchActions = (semanticSearchEnabled ? Array.from(document.querySelectorAll('[aria-label]')) : [])
+      .filter(root => visible(root) && /\bsearch\b/i.test(root.getAttribute('aria-label') || ''))
+      .map(root => {
+        const field = Array.from(root.querySelectorAll('input[type="text"],input[type="search"]'))
+          .find(input => !input.closest('form'));
+        if (!field) return null;
+        const activator = Array.from(root.querySelectorAll('*'))
+          .filter(visible)
+          .find(element => /^search$/i.test(textOf(element)) && !Array.from(element.children).some(child => /^search$/i.test(textOf(child))));
+        if (!activator) return null;
+        return {
+          id: `semantic-search:${selectorFor(root)}`,
+          kind: 'type-search',
+          label: root.getAttribute('aria-label'),
+          selector: selectorFor(root),
+          activationSelector: selectorFor(activator),
+          fieldSelector: selectorFor(field),
+          source: 'semantic-search-widget',
+          expectedEffect: 'search-results'
+        };
+      }).filter(Boolean);
     const controls = Array.from(document.querySelectorAll('button,[role="button"],[role="tab"],input[type="button"],input[type="submit"],input[type="search"],summary,[aria-expanded],[aria-haspopup]')).slice(0, 250).map((el, index) => ({
       id: el.id || el.getAttribute('data-testid') || `action:${index}`,
       tagName: el.tagName,
@@ -472,9 +503,13 @@ async function extractPageSnapshot(page, options = {}) {
       url: location.href,
       title: document.title || '',
       visibleText: document.body && document.body.innerText ? document.body.innerText : '',
+      ...(semanticSearchEnabled ? {
+        resultHeadings: Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"]'))
+          .filter(visible).map(textOf).filter(Boolean).slice(0, 20)
+      } : {}),
       links,
       forms,
-      actions: controls,
+      actions: controls.concat(semanticSearchActions),
       blockers: dialogs.map((dialog, index) => ({
         id: dialog.id || `dialog:${index}`,
         kind: 'dialog',
@@ -482,7 +517,7 @@ async function extractPageSnapshot(page, options = {}) {
       })),
       capturedAt: new Date().toISOString()
     };
-  });
+  }, Boolean(explicitScanDisabledSearchTerm(options.config)));
   return probeSnapshot ? { ...snapshot, probeSnapshot } : snapshot;
 }
 
@@ -507,6 +542,7 @@ async function maybeGetProbeSnapshot(page, options = {}) {
 }
 
 module.exports = {
+  explicitScanDisabledSearchTerm,
   normalizeUrl,
   isSpaHashRoute,
   normalizeRouteShape,
