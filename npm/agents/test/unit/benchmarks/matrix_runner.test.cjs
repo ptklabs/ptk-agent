@@ -335,6 +335,14 @@ test('release verdict keeps journey, provider, physical Stop and export separate
     strictStop: true, export: 'valid_retrieved'
   });
 
+  const failedPrime = structuredClone(clean);
+  failedPrime.ptkLifecycle.capturePriming = { status: 'failed', reason: 'sast_cache_prime_reload_failed' };
+  const primeOutcome = summarizeReleaseOutcome(failedPrime);
+  assert.equal(primeOutcome.verdict, 'FAIL');
+  assert.deepEqual(primeOutcome.reasons, ['sast_capture_prime_failed']);
+  assert.equal(primeOutcome.physicalStop, 'observed_stopped');
+  assert.equal(primeOutcome.export, 'valid_retrieved');
+
   const failedPlanning = structuredClone(clean);
   failedPlanning.ptkLifecycle.planningDrain.status = 'failed';
   assert.equal(summarizeReleaseOutcome(failedPlanning).verdict, 'FAIL');

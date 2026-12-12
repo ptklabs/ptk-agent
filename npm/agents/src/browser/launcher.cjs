@@ -159,6 +159,7 @@ async function openBrowserTarget({ config, telemetry, logger } = {}) {
     ptkBridge: opened.bridgeStatus,
     browserSummary: opened.browserSummary,
     async close() {
+      await require('./sastCachePrime.cjs').releaseOwnedSastCache(opened.session.page);
       await opened.session.close();
     }
   };

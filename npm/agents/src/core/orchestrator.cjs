@@ -239,7 +239,9 @@ async function crawlHandler(context = {}) {
     config,
     telemetry,
     logger,
-    moduleResolution: context.options && context.options.moduleResolution || null
+    moduleResolution: context.options && context.options.moduleResolution || null,
+    browserContext: session.context,
+    ownedTemporaryProfile: ownSession && session.browserSummary?.profileMode === 'temporary-extension-profile'
   });
   const scenarioAuthIntent = context.scenarioAuthIntent !== undefined
     ? Boolean(context.scenarioAuthIntent)
@@ -899,8 +901,10 @@ function ptkSessionIdFromLifecycleStart(lifecycleStart = null) {
   return found ? found.trim() : null;
 }
 
-async function beginPtkScan(page, { config = {}, telemetry = null, logger = null, moduleResolution = null } = {}) {
+async function beginPtkScan(page, { config = {}, telemetry = null, logger = null, moduleResolution = null,
+  browserContext = null, ownedTemporaryProfile = false } = {}) {
   if (!page || !config.ptk || config.ptk.enabled === false) return null;
+  let result;
   try {
     const { startPtkScan } = require('../browser/ptkBridge.cjs');
     const { buildPtkScanOptions } = require('../modules/moduleResolver.cjs');
@@ -915,7 +919,7 @@ async function beginPtkScan(page, { config = {}, telemetry = null, logger = null
       scanStarted: Boolean(started.started),
       reason: started.reason || null
     });
-    return {
+    result = {
       bridgeDetected: Boolean(started.available),
       scanStarted: Boolean(started.started),
       start: started,
@@ -936,6 +940,18 @@ async function beginPtkScan(page, { config = {}, telemetry = null, logger = null
       reason: err.message
     };
   }
+  if (result.scanStarted) {
+    const { primeOwnedSastCache } = require('../browser/sastCachePrime.cjs');
+    result.capturePriming = await primeOwnedSastCache({
+      page, browserContext, ownedTemporaryProfile,
+      selectedEngines: result.engineSelectionRequested,
+      sessionId: ptkSessionIdFromLifecycleStart(result),
+      reloadTimeoutMs: Number(config.crawler && config.crawler.maxRouteMs) || 30000,
+      statusTimeoutMs: ptkOperationTimeoutMs(config)
+    });
+    if (telemetry && result.capturePriming.status !== 'skipped') telemetry.event('ptk.sast.capture_prime', result.capturePriming);
+  }
+  return result;
 }
 
 async function collectPtkEvidence(page, {
@@ -2498,6 +2514,7 @@ function ptkLifecycleFromResults({ lifecycleStart = null, stopped = null, stopSt
   const rawStatusSamples = ptkRawStatusSamples({ lifecycleStart, drain, exported, exportAttempts, stopStatus, stopped });
   if (finalStatus) rawStatusSamples.push({ stage: 'after-export-stop-reconciliation', status: unwrapPtkStatus(finalStatus) });
   const inconsistencies = ptkLifecycleInconsistencies({ exported, exportAttempts, drain, attackCompletion });
+  if (lifecycleStart?.capturePriming?.status === 'failed') inconsistencies.push('sast_capture_prime_failed');
   return {
     bridgeDetected,
     scanStarted: Boolean(lifecycleStart && lifecycleStart.scanStarted),
@@ -2519,6 +2536,7 @@ function ptkLifecycleFromResults({ lifecycleStart = null, stopped = null, stopSt
     lookupDiagnostics: exportLookupDiagnostics,
     rawStatusSamples,
     inconsistencies,
+    capturePriming: lifecycleStart && lifecycleStart.capturePriming || null,
     findingsCount: validity && Number.isFinite(Number(validity.findingsCount)) ? Number(validity.findingsCount) : findingsCount,
     engineSelectionRequested: lifecycleStart && lifecycleStart.engineSelectionRequested || [],
     engineSelectionAppliedToPtk: Boolean(lifecycleStart && lifecycleStart.engineSelectionAppliedToPtk),
@@ -2646,7 +2664,9 @@ async function scenarioHandler(context = {}) {
         config: context.config,
         telemetry: context.telemetry,
         logger: context.logger,
-        moduleResolution: context.options && context.options.moduleResolution || null
+        moduleResolution: context.options && context.options.moduleResolution || null,
+        browserContext: session.context,
+        ownedTemporaryProfile: ownSession && session.browserSummary?.profileMode === 'temporary-extension-profile'
       });
     if (!context.config.scenario || !context.config.scenario.file) {
       const crawl = await crawlHandler({ ...context, session, ptkLifecycleStart: ptkStart });
@@ -2922,7 +2942,9 @@ async function agentHandler(context = {}) {
     config: context.config,
     telemetry: context.telemetry,
     logger: context.logger,
-    moduleResolution: context.options && context.options.moduleResolution || null
+    moduleResolution: context.options && context.options.moduleResolution || null,
+    browserContext: session.context,
+    ownedTemporaryProfile: ownSession && session.browserSummary?.profileMode === 'temporary-extension-profile'
   });
   writeAgentRowLifecycle(context, 'baseline_started', {
     agentProvider: context.config && context.config.agent && context.config.agent.provider || null,

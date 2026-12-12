@@ -345,6 +345,7 @@ function createPtkLifecycle({ coverage, config = {}, options = {}, status } = {}
     findingsExportValiditySource: lifecycle.findingsExportValiditySource || (validity.hasFindingsExport ? 'export' : 'none'),
     rawStatusSamples: Array.isArray(lifecycle.rawStatusSamples) ? lifecycle.rawStatusSamples : [],
     inconsistencies: Array.isArray(lifecycle.inconsistencies) ? lifecycle.inconsistencies : [],
+    capturePriming: lifecycle.capturePriming || null,
     findingsCount: Number(validity.findingsCount || lifecycle.findingsCount || 0),
     required: {
       bridge: Boolean(options.requirePtkBridge === true || ptkConfig.requireBridge === true),
@@ -405,7 +406,8 @@ function createPtkLifecycleNormalized(ptkLifecycle = {}) {
     exportSucceeded: Boolean(ptkLifecycle.exportSucceeded || lifecycle.exportSucceeded),
     exportFailureReason: validity.hasFindingsExport ? null : validity.reason || lifecycle.reason || ptkLifecycle.reason || null,
     safeToStop: Boolean(lifecycle.exportRetrievalResolved || ptkLifecycle.exportRetrievalResolved),
-    inconsistencies: Array.isArray(lifecycle.inconsistencies) ? lifecycle.inconsistencies : []
+    inconsistencies: Array.isArray(lifecycle.inconsistencies) ? lifecycle.inconsistencies : [],
+    capturePriming: lifecycle.capturePriming || ptkLifecycle.capturePriming || null
   };
 }
 

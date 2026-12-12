@@ -451,6 +451,7 @@ function summarizeReleaseOutcome(row = {}) {
   if (physicalStop !== 'observed_stopped') issues.push('physical_stop_unverified');
   if (lifecycle.scanStopped !== true) issues.push('strict_stop_incomplete');
   if (lifecycle.engineIncomplete === true) issues.push('engine_incomplete');
+  if (lifecycle.capturePriming?.status === 'failed') issues.push('sast_capture_prime_failed');
   for (const name of BENCHMARK_ENGINE_NAMES) {
     const participation = lifecycle.engineParticipation?.[name];
     if (participation?.evidence !== true || participation.runningObserved !== true) {
@@ -957,6 +958,7 @@ function summarizePtkLifecycle(result = {}) {
     exportRetrievalResolved: Boolean(lifecycle.exportRetrievalResolved || ptk && ptk.evidence && ptk.evidence.exportRetrievalResolved),
     inconsistencies,
     ptkInconsistencies: inconsistencies,
+    ...(lifecycle.capturePriming ? { capturePriming: lifecycle.capturePriming } : {}),
     dastState: engineSummary.dastState,
     iastState: engineSummary.iastState,
     sastState: engineSummary.sastState,
