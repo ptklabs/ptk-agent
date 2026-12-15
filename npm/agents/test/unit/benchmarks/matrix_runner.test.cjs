@@ -330,8 +330,9 @@ test('release verdict keeps journey, provider, physical Stop and export separate
     findingQualityGate: { applicable: true, passed: true, status: 'passed' }
   };
   assert.deepEqual(summarizeReleaseOutcome(clean), {
-    verdict: 'PASS', reasons: [], journey: 'completed', provider: 'completed',
-    planningDrain: 'completed', finalDrain: 'completed', physicalStop: 'observed_stopped',
+    verdict: 'PASS', reasons: [], primaryReason: null, relatedReasons: [], journey: 'completed', provider: 'completed',
+    participation: 'verified', planningDrain: 'completed', finalDrain: 'completed', physicalStop: 'observed_stopped',
+    nativeCompletion: 'unverified', requiredFindings: 'passed', overallCompleteness: 'unverified',
     strictStop: true, export: 'valid_retrieved'
   });
 

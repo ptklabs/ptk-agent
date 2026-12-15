@@ -18,6 +18,8 @@ The standalone `ptk-scan` CLI currently supports Chromium, Chrome and Edge for e
 
 The source code and issue tracker are at [ptklabs/ptk-agent](https://github.com/ptklabs/ptk-agent). The package is licensed under [AGPL-3.0-only](https://github.com/ptklabs/ptk-agent/blob/main/LICENSE.txt).
 
+See the [10.0.0 release notes](https://github.com/ptklabs/ptk-agent/blob/main/docs/npm/release-notes-10.0.0.md) for the known SAST collection limitation and result interpretation.
+
 ## Install
 
 ```bash

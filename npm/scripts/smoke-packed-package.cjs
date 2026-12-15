@@ -215,7 +215,8 @@ function run(command, args, options = {}) {
       npm_config_fund: 'false',
       npm_config_fetch_retries: options.npmFetchRetries || process.env.npm_config_fetch_retries || '0',
       npm_config_fetch_timeout: options.npmFetchTimeout || process.env.npm_config_fetch_timeout || '10000',
-      npm_config_cache: options.npmCache || path.join(options.cwd || process.cwd(), '.npm-cache')
+      npm_config_cache: options.npmCache || process.env.PTK_NPM_SMOKE_CACHE
+        || path.join(options.cwd || process.cwd(), '.npm-cache')
     }
   });
   if (result.error || result.status !== 0) {

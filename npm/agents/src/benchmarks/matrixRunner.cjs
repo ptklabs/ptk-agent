@@ -6,6 +6,7 @@ const { runPtkAgent } = require('../core/runner.cjs');
 const { compareRunArtifacts } = require('../core/comparison.cjs');
 const { ARTIFACT_FILENAMES, appendJsonl, ensureDir, writeJson } = require('../core/artifacts.cjs');
 const { findingFingerprints } = require('../agent/actionEffectRecorder.cjs');
+const { findingSourceSummary } = require('../core/findingDiff.cjs');
 const { evaluateFindingQualityGate } = require('./findingQualityGate.cjs');
 
 const PLACEHOLDER_USERNAME = 'YOUR_USERNAME';
@@ -414,6 +415,7 @@ function buildMatrixResult({
     ptkValidity: summarizePtkValidity(result),
     ptkBridge: summarizePtkBridge(result),
     ptkLifecycle: summarizePtkLifecycle(result),
+    ptkExportSource: findingSourceSummary(result.coverage),
     findings: summarizePtkFindings(result),
     findingQualityGate: summarizeFindingQualityGate(result.findingQualityGate),
     durationMs: summarizeDurationMs(result, startedAt),
@@ -431,15 +433,22 @@ function buildMatrixResult({
 
 function summarizeReleaseOutcome(row = {}) {
   const lifecycle = row.ptkLifecycle || {};
+  const terminal = lifecycle.terminalEvidence || null;
+  const trustedTerminal = terminal?.identity === 'matched' && terminal.selectedEngines === 'present';
   const validity = row.ptkValidity || {};
+  const exportSource = row.ptkExportSource || null;
   const gate = row.findingQualityGate || {};
   const provider = row.mode === 'no-agent' ? 'not_applicable' : row.agent?.status || 'unverified';
   const completionEngines = lifecycle.attackCompletion?.engines || {};
   const stoppedByEngine = BENCHMARK_ENGINE_NAMES.every(name =>
     String(completionEngines[name]?.status || completionEngines[name.toLowerCase()]?.status || '').toLowerCase() === 'stopped');
-  const physicalStop = lifecycle.scanStopped === true || stoppedByEngine ? 'observed_stopped' : 'unverified';
+  const physicalStop = terminal
+    ? trustedTerminal ? terminal.physicalShutdown || 'unverified' : 'unverified'
+    : lifecycle.scanStopped === true || stoppedByEngine ? 'observed_stopped' : 'unverified';
+  const nativePartial = trustedTerminal && terminal.nativeCompletion === 'partial';
   const exportOutcome = lifecycle.exported === true && lifecycle.exportRetrievalResolved === true
-    && validity.valid === true ? 'valid_retrieved' : 'unverified';
+    && validity.valid === true && (!exportSource || exportSource.exportValid === true)
+    ? 'valid_retrieved' : 'unverified';
   const planningDrain = lifecycle.planningDrain?.status || 'not_applicable';
   const finalDrain = lifecycle.drain?.status || 'unverified';
   const unexecuted = /^(?:skipped_|invalid_auth_)/.test(String(row.status || ''));
@@ -450,7 +459,7 @@ function summarizeReleaseOutcome(row = {}) {
   if (finalDrain !== 'completed') issues.push('final_drain_incomplete');
   if (physicalStop !== 'observed_stopped') issues.push('physical_stop_unverified');
   if (lifecycle.scanStopped !== true) issues.push('strict_stop_incomplete');
-  if (lifecycle.engineIncomplete === true) issues.push('engine_incomplete');
+  if (lifecycle.engineIncomplete === true || nativePartial) issues.push('engine_incomplete');
   if (lifecycle.capturePriming?.status === 'failed') issues.push('sast_capture_prime_failed');
   for (const name of BENCHMARK_ENGINE_NAMES) {
     const participation = lifecycle.engineParticipation?.[name];
@@ -462,14 +471,33 @@ function summarizeReleaseOutcome(row = {}) {
   }
   if (exportOutcome !== 'valid_retrieved') issues.push('export_not_verified');
   if (gate.applicable === true && gate.passed !== true && gate.status !== 'passed') issues.push('required_findings_incomplete');
+  const participation = BENCHMARK_ENGINE_NAMES.every(name =>
+    lifecycle.engineParticipation?.[name]?.evidence === true
+      && lifecycle.engineParticipation?.[name]?.runningObserved === true) ? 'verified' : 'unverified';
+  const requiredFindings = gate.applicable !== true ? 'not_applicable'
+    : gate.passed === true || gate.status === 'passed' ? 'passed' : 'failed';
+  const overallCompleteness = unexecuted ? 'unverified'
+    : row.ok !== true || row.status !== 'completed' || exportOutcome !== 'valid_retrieved'
+      || requiredFindings === 'failed' ? 'incomplete'
+      : nativePartial ? 'partial'
+      : physicalStop === 'observed_stopped' && trustedTerminal && terminal.nativeCompletion === 'completed'
+        && participation === 'verified' ? 'complete' : 'unverified';
+  const primaryReason = nativePartial && terminal.primaryFailure === 'sast_collection_incomplete'
+    ? 'sast_collection_incomplete' : issues[0] || null;
   return {
     verdict: unexecuted ? 'UNVERIFIED' : issues.length ? 'FAIL' : 'PASS',
     reasons: unexecuted ? ['row_not_executed'] : issues,
+    primaryReason: unexecuted ? 'row_not_executed' : primaryReason,
+    relatedReasons: unexecuted ? [] : primaryReason === 'sast_collection_incomplete' ? issues : issues.slice(1),
     journey: row.status || 'unverified',
     provider,
+    participation,
     planningDrain,
     finalDrain,
     physicalStop,
+    nativeCompletion: trustedTerminal ? terminal.nativeCompletion || 'unverified' : 'unverified',
+    requiredFindings,
+    overallCompleteness,
     strictStop: lifecycle.scanStopped === true,
     export: exportOutcome
   };
@@ -928,7 +956,16 @@ function summarizePtkLifecycle(result = {}) {
   const ptk = result.coverage && result.coverage.ptk || null;
   const planningDrain = result.coverage?.agentPtkSignals?.planningDrain;
   const lifecycle = ptk && ptk.lifecycle || {};
+  const terminalEvidence = lifecycle.terminalEvidence || null;
   const engineSummary = summarizePtkEngineStates(lifecycle);
+  if (terminalEvidence?.identity === 'matched' && terminalEvidence.selectedEngines === 'present') {
+    for (const [name, engine] of Object.entries(terminalEvidence.engines || {})) {
+      if (engine.completion === 'partial' && engineSummary.engineParticipation[name]) {
+        engineSummary.engineParticipation[name].failedObserved = true;
+        engineSummary.engineParticipation[name].completionStatus = 'partial';
+      }
+    }
+  }
   const inconsistencies = Array.isArray(lifecycle.inconsistencies) ? lifecycle.inconsistencies.slice() : [];
   const exportFailureReason = lifecycle.exportSucceeded === false
     ? lifecycle.reason || lifecycle.exportFailureReason || ptk && ptk.reason || null
@@ -965,7 +1002,10 @@ function summarizePtkLifecycle(result = {}) {
     sastCollectionState: engineSummary.sastCollectionState,
     sastAnalysisState: engineSummary.sastAnalysisState,
     engineParticipation: engineSummary.engineParticipation,
-    engineIncomplete: Boolean(engineSummary.engineIncomplete || lifecycle.drain && lifecycle.drain.classification === 'engine_incomplete'),
+    engineIncomplete: Boolean(engineSummary.engineIncomplete || lifecycle.drain && lifecycle.drain.classification === 'engine_incomplete'
+      || terminalEvidence?.identity === 'matched' && terminalEvidence.selectedEngines === 'present'
+        && terminalEvidence.nativeCompletion === 'partial'),
+    ...(terminalEvidence ? { terminalEvidence } : {}),
     exportFailureReason,
     scanStopped: Boolean(lifecycle.scanStopped),
     ...(planningDrain ? { planningDrain } : {}),
@@ -1408,6 +1448,31 @@ function renderMatrixMarkdown(artifact) {
       result.error || scenario.failureReason || validity.reason || ''
     ].filter(Boolean).join(': ');
     lines.push(`| ${cell(result.target)} | ${cell(result.mode)} | ${cell(result.scenario || '')} | ${cell(release.verdict)} | ${cell(authPreflight.classification || '')} | ${cell(result.authFailureReason || '')} | ${cell(result.baselineScenarioStatus || '')} | ${cell(result.baselineScenarioFailureReason || '')} | ${c.routesVisited || 0} | ${c.routeShapes || 0} | ${c.endpointsObserved || 0} | ${c.formsDiscovered || 0} | ${cell(scenarioStatus)} | ${cell(scenario.failedStep || '')} | ${cell(ptkBridge)} | ${cell(lifecycle.lifecycleStatus || '')} | ${lifecycle.scanStarted ? 'yes' : 'no'} | ${lifecycle.exportBeforeStop ? 'yes' : 'no'} | ${lifecycle.exportBeforeStopAttempted ? 'yes' : 'no'} | ${lifecycle.exportBeforeStopSucceeded ? 'yes' : 'no'} | ${lifecycle.exportRecoveredAfterStop ? 'yes' : 'no'} | ${lifecycle.exportFailureBeforeStop ? 'yes' : 'no'} | ${lifecycle.exported ? 'yes' : 'no'} | ${cell(lifecycle.ptkLookupSource || '')} | ${cell(lifecycle.exportLookupSource || '')} | ${lifecycle.exportRetrievalResolved ? 'yes' : 'no'} | ${cell(lifecycle.exportValiditySource || '')} | ${lifecycle.findingsApiFallbackUsed ? 'yes' : 'no'} | ${cell((lifecycle.ptkInconsistencies || lifecycle.inconsistencies || []).join(','))} | ${cell(lifecycle.dastState || '')} | ${cell(lifecycle.iastState || '')} | ${cell(lifecycle.sastState || '')} | ${cell(lifecycle.sastCollectionState || '')} | ${cell(lifecycle.sastAnalysisState || '')} | ${lifecycle.engineIncomplete ? 'yes' : 'no'} | ${cell(lifecycle.exportFailureReason || '')} | ${validity.valid ? 'yes' : 'no'} | ${findings.count || validity.findingsCount || 0} | ${findings.uniqueFindings || 0} | ${cell(requiredGate.status || '')} | ${cell((requiredGate.missing || []).join(','))} | ${result.agentEffectiveMaxTurns || ''} | ${(agent.turns || []).length || 0} | ${executedSteps} | ${cell(agentDeltaText)} | ${agentDelta.routes || 0} | ${agentDelta.endpoints || 0} | ${findingDiff.agentAddedUniqueFindings || agentDelta.findings || 0} | ${findingDiff.agentLostUniqueFindings || 0} | ${findingDiff.agentRegression ? 'yes' : 'no'} | ${cell(agentReason || '')} | ${cell(agent.status === 'provider_failed' || agent.status === 'failed' ? agentReason || agent.result && agent.result.reason || '' : '')} | ${providerTimedOut ? 'yes' : 'no'} | ${postBaselineTimedOut ? 'yes' : 'no'} | ${riskyActions} | ${cell(attackStatus)} | ${lifecycle.attackCancelled || 0} | ${cell(result.rowFinalizationStatus || '')} | ${result.durationMs || 0} | ${cell(resultText)} |`);
+  }
+  lines.push('', '## Release assessment', '');
+  for (const result of artifact.results) {
+    const release = result.releaseOutcome || summarizeReleaseOutcome(result);
+    const lifecycle = result.ptkLifecycle || {};
+    const terminal = lifecycle.terminalEvidence || {};
+    const gate = result.findingQualityGate || {};
+    lines.push(`### ${result.target} / ${result.mode} / ${result.scenario || 'scenario'}`, '');
+    const unexecuted = release.verdict === 'UNVERIFIED';
+    lines.push(`- Browser journey: ${unexecuted ? 'UNVERIFIED' : result.ok === true && result.status === 'completed' ? 'PASS' : 'FAIL'}`);
+    lines.push(`- Required findings: ${gate.applicable === true ? gate.passed === true ? 'PASS' : 'FAIL' : 'NOT APPLICABLE'} (${gate.satisfiedCount ?? 0}/${gate.requiredCount ?? 0}; ${result.findings?.count ?? 0} findings)`);
+    lines.push(`- Selected engine participation: ${release.participation === 'verified' ? 'PASS' : 'UNVERIFIED'}`);
+    lines.push(`- Findings export: ${release.export === 'valid_retrieved' ? 'PASS' : 'UNVERIFIED'}`);
+    lines.push(`- Engine shutdown: ${release.physicalStop === 'observed_stopped' ? 'PASS' : release.physicalStop === 'not_stopped' ? 'FAIL' : 'UNVERIFIED'}`);
+    lines.push(`- Native collection/analysis: ${release.nativeCompletion === 'completed' ? 'PASS' : release.nativeCompletion === 'partial' ? 'PARTIAL' : 'UNVERIFIED'}`);
+    if (terminal.identity === 'matched' && terminal.selectedEngines === 'present' && terminal.engines?.SAST) {
+      const sast = terminal.engines.SAST;
+      lines.push(`- SAST: ${sast.completion === 'partial' ? 'PARTIAL' : sast.completion === 'completed' ? 'PASS' : 'UNVERIFIED'}; collection ${sast.collectionState || 'unknown'}; analysis ${sast.analysisState || 'unknown'}; files ${sast.completedFiles ?? '?'}/${sast.totalFiles ?? '?'}; modules ${sast.completedModules ?? '?'}/${sast.totalModules ?? '?'}`);
+    }
+    lines.push(`- Overall scan: ${String(release.overallCompleteness || 'unverified').toUpperCase()}`);
+    lines.push(`- Strict qualification: ${release.verdict}`);
+    if (release.primaryReason) lines.push(`- Primary reason: ${release.primaryReason === 'sast_collection_incomplete'
+      ? 'SAST source collection was incomplete during finalization.' : release.primaryReason}`);
+    if (release.relatedReasons?.length) lines.push(`- Related diagnostics: ${release.relatedReasons.join(', ')}`);
+    lines.push('');
   }
   if (artifact.comparisons.length) {
     lines.push('', '## Comparisons', '');

@@ -2491,9 +2491,17 @@ function finalNativeStopCompleted({ lifecycleStart, stopped, stopStatus, exporte
 }
 
 function ptkLifecycleFromResults({ lifecycleStart = null, stopped = null, stopStatus = null, finalStatus = null, exported = null, exportAttempts = [], findings = [], drain = null, reason = null } = {}) {
+  const { classifyTerminalPtkEvidence } = require('./ptkTerminalEvidence.cjs');
   const validity = exported && exported.validity || null;
   const findingsCount = Array.isArray(findings) ? findings.length : 0;
   const bridgeDetected = Boolean((lifecycleStart && lifecycleStart.bridgeDetected) || (exported && exported.available));
+  const terminalEvidence = classifyTerminalPtkEvidence({
+    expectedSessionId: ptkSessionIdFromLifecycleStart(lifecycleStart),
+    selectedEngines: lifecycleStart && lifecycleStart.engineSelectionRequested || [],
+    stopAccepted: Boolean(stopped && stopped.stopped),
+    finalStatus,
+    stopStatus
+  });
   const reconciledStop = finalNativeStopCompleted({ lifecycleStart, stopped, stopStatus, exported, finalStatus });
   const stopCompleted = reconciledStop || (stopStatus ? stopStatus.completed === true : Boolean(stopped && stopped.stopped));
   const drainedComplete = drain && drain.status === 'completed' && drain.latest;
@@ -2521,6 +2529,7 @@ function ptkLifecycleFromResults({ lifecycleStart = null, stopped = null, stopSt
     scanStopped: stopCompleted,
     stopRequested: Boolean(stopped && stopped.stopped),
     stopStatus: reconciledStop ? 'completed' : stopStatus && stopStatus.status || null,
+    terminalEvidence,
     exportAttempted: true,
     exportSucceeded: ptkExportIsUsable(exported),
     exportAttemptStage: exported && exported.exportAttemptStage || null,

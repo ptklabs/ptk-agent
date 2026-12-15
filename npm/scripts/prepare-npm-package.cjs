@@ -78,6 +78,7 @@ const PUBLIC_DOC_EXAMPLE_ALLOWLIST = new Set([
   'docs/npm/mcp-server.md',
   'docs/npm/provider-browser-matrix.md',
   'docs/npm/providers.md',
+  'docs/npm/release-notes-10.0.0.md',
   'docs/npm/sarif.md',
   'docs/npm/scenarios.md',
   'docs/npm/troubleshooting.md',

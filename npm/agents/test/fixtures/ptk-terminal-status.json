@@ -1,0 +1,43 @@
+{
+  "clean": {
+    "sessionId": "fixture-session-1",
+    "status": "completed",
+    "completionStatus": "completed",
+    "releaseStatus": "complete",
+    "engines": {
+      "DAST": { "status": "stopped", "isRunning": false },
+      "IAST": { "status": "stopped", "isRunning": false },
+      "SAST": {
+        "status": "stopped", "isRunning": false, "completionStatus": "completed",
+        "completedFiles": 9, "totalFiles": 9,
+        "completedModules": 11, "totalModules": 11,
+        "collectionState": "completed", "analysisState": "complete"
+      }
+    }
+  },
+  "partialSast": {
+    "sessionId": "fixture-session-1",
+    "status": "completed",
+    "completionStatus": "engine_incomplete",
+    "releaseStatus": "incomplete",
+    "engines": {
+      "DAST": { "status": "stopped", "isRunning": false },
+      "IAST": { "status": "stopped", "isRunning": false },
+      "SAST": {
+        "status": "stopped", "isRunning": false, "completionStatus": "partial",
+        "completedFiles": 9, "totalFiles": 9,
+        "completedModules": 11, "totalModules": 11,
+        "collectionState": "collection_failed", "analysisState": "error"
+      }
+    }
+  },
+  "earlierRunning": {
+    "sessionId": "fixture-session-1",
+    "status": "running",
+    "engines": {
+      "DAST": { "status": "running", "isRunning": true },
+      "IAST": { "status": "running", "isRunning": true },
+      "SAST": { "status": "running", "isRunning": true }
+    }
+  }
+}

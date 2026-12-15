@@ -331,6 +331,7 @@ function createPtkLifecycle({ coverage, config = {}, options = {}, status } = {}
     bridgeDetected: Boolean(lifecycle.bridgeDetected || validity.hasPtkBridge),
     scanStarted: Boolean(lifecycle.scanStarted),
     scanStopped: Boolean(lifecycle.scanStopped),
+    ...(lifecycle.terminalEvidence ? { terminalEvidence: lifecycle.terminalEvidence } : {}),
     exportAttempted: lifecycle.exportAttempted !== undefined ? Boolean(lifecycle.exportAttempted) : Boolean(ptk),
     exportSucceeded: Boolean(lifecycle.exportSucceeded || ptk && ptk.exported),
     exportAttemptStage: lifecycle.exportAttemptStage || null,
@@ -384,6 +385,8 @@ function createPtkLifecycleNormalized(ptkLifecycle = {}) {
     sessionId: lifecycle.lookupDiagnostics && lifecycle.lookupDiagnostics.requestedSessionId || null,
     scanStarted: Boolean(ptkLifecycle.scanStarted || lifecycle.scanStarted),
     scanStopped: Boolean(ptkLifecycle.scanStopped || lifecycle.scanStopped),
+    ...(lifecycle.terminalEvidence || ptkLifecycle.terminalEvidence
+      ? { terminalEvidence: lifecycle.terminalEvidence || ptkLifecycle.terminalEvidence } : {}),
     bridgeDetected: Boolean(ptkLifecycle.bridgeDetected || lifecycle.bridgeDetected),
     enabledEngines: Array.isArray(lifecycle.engineSelectionRequested) ? lifecycle.engineSelectionRequested : [],
     engineStates: lifecycle.attackCompletion && lifecycle.attackCompletion.engines || {},

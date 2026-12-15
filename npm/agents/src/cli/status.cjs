@@ -94,6 +94,8 @@ function printRunFailure(context, result) {
     writeLine(stream, `Command: ${error.command}`);
   }
 
+  printNativeResultSummary(stream, result);
+
   const artifactDir = artifactOutputDir(result);
   if (artifactDir) writeLine(stream, `Artifacts: ${artifactDir}`);
   writeLine(stream, 'Use --verbose for full JSON output.');
@@ -112,10 +114,44 @@ function printRunSuccess(context, result) {
 
   writeLine(stream, `PTK scan ${status}.`);
   writeLine(stream, `Routes: ${routeCount} | Endpoints: ${endpointCount} | Forms: ${formCount} | Findings: ${findingCount} | Errors: ${errorCount}`);
+  printNativeResultSummary(stream, result);
 
   const artifactDir = artifactOutputDir(result);
   if (artifactDir) writeLine(stream, `Artifacts: ${artifactDir}`);
   writeLine(stream, 'Use --verbose for full JSON output.');
+}
+
+function printNativeResultSummary(stream, result = {}) {
+  const ptk = result.coverage?.ptk || {};
+  const lifecycle = ptk.lifecycle || result.coverage?.ptkLifecycle || {};
+  const terminal = lifecycle.terminalEvidence;
+  if (!terminal) return;
+  const trusted = terminal.identity === 'matched' && terminal.selectedEngines === 'present';
+  const shutdown = trusted && terminal.physicalShutdown === 'observed_stopped' ? 'PASS'
+    : trusted && terminal.physicalShutdown === 'not_stopped' ? 'FAIL' : 'UNVERIFIED';
+  const native = trusted && terminal.nativeCompletion === 'completed' ? 'PASS'
+    : trusted && terminal.nativeCompletion === 'partial' ? 'PARTIAL' : 'UNVERIFIED';
+  writeLine(stream, `PTK engine shutdown: ${shutdown} | Collection and analysis: ${native}`);
+  if (native === 'PARTIAL') {
+    const affected = Object.entries(terminal.engines || {})
+      .filter(([, engine]) => engine?.completion === 'partial')
+      .map(([name]) => name);
+    const detail = terminal.primaryFailure === 'sast_collection_incomplete'
+      ? 'SAST source collection was incomplete during finalization.'
+      : affected.length ? `${affected.join(', ')} collection or analysis was incomplete.`
+        : 'Native engine collection or analysis was incomplete.';
+    writeLine(stream, `PTK coverage is partial. ${detail}`);
+  } else if (trusted && terminal.primaryFailure === 'native_terminal_conflict') {
+    writeLine(stream, 'PTK terminal status conflicts with an active engine; completion is unverified.');
+  }
+  const validity = ptk.validity || ptk.evidence?.validity || {};
+  const exportSource = require('../core/findingDiff.cjs').findingSourceSummary(result.coverage || {});
+  if (lifecycle.exportRetrievalResolved === true && lifecycle.exportSucceeded === true
+    && validity.valid === true && exportSource.exportValid === true) {
+    writeLine(stream, 'PTK findings export: valid and retrieved; available findings remain usable.');
+  } else {
+    writeLine(stream, 'PTK findings export: unverified.');
+  }
 }
 
 function artifactOutputDir(result = {}) {

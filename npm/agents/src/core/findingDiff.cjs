@@ -2,6 +2,74 @@
 
 const { extractPtkFindings, findingFingerprint, normalizeFinding } = require('../evidence/ptkEvidenceAdapter.cjs');
 
+const FINDING_ARRAY_KEYS = ['findings', 'alerts', 'issues', 'results', 'vulnerabilities', 'items'];
+const ENGINE_KEYS = ['DAST', 'IAST', 'SAST', 'SCA', 'dast', 'iast', 'sast', 'sca'];
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function exportCandidate(ptk = {}) {
+  if (ptk.evidence && Object.hasOwn(ptk.evidence, 'export')) return ptk.evidence.export;
+  if (Object.hasOwn(ptk, 'export')) return ptk.export;
+  return ptk.exported === true ? ptk.evidence || null : null;
+}
+
+function hasExportShape(value, depth = 0) {
+  if (depth > 4) return false;
+  if (Array.isArray(value)) return value.every(item => isObject(item)
+    && (extractPtkFindings(item).length > 0 || hasExportShape(item, depth + 1)));
+  if (!isObject(value)) return false;
+  if (FINDING_ARRAY_KEYS.some(key => Array.isArray(value[key]) && value[key].every(isObject))) return true;
+  if (Array.isArray(value.scans)) {
+    return value.scans.every(scan => isObject(scan)
+      && (FINDING_ARRAY_KEYS.some(key => Array.isArray(scan[key]) && scan[key].every(isObject))
+        || hasExportShape(scan.content, depth + 1)));
+  }
+  if (hasExportShape(value.content, depth + 1) || hasExportShape(value.export, depth + 1)) return true;
+  return ENGINE_KEYS.some(key => hasExportShape(value[key], depth + 1));
+}
+
+function exportAssessment(ptk = {}) {
+  const envelope = exportCandidate(ptk);
+  const present = envelope !== null && envelope !== undefined;
+  const shapeValid = present && hasExportShape(envelope);
+  const lifecycle = ptk.lifecycle || {};
+  const evidence = ptk.evidence || {};
+  const validity = ptk.validity || evidence.validity || {};
+  const positive = ptk.exported === true || lifecycle.exportSucceeded === true
+    || validity.valid === true || validity.hasFindingsExport === true || envelope?.ok === true;
+  const populated = shapeValid && extractPtkFindings(envelope).length > 0;
+  const explicitlyInvalid = ptk.exported === false || lifecycle.exportSucceeded === false
+    || lifecycle.exportRetrievalResolved === false || lifecycle.findingsApiFallbackUsed === true
+    || lifecycle.findingsExportValiditySource === 'findings-api'
+    || validity.valid === false || validity.hasFindingsExport === false
+    || evidence.exportRetrievalResolved === false || evidence.findingsApiFallbackUsed === true
+    || evidence.findingsExportValiditySource === 'findings-api'
+    || envelope?.ok === false || envelope?.retrievalResolved === false
+    || envelope?.retrieval?.resolved === false;
+  const valid = shapeValid && (positive || populated) && !explicitlyInvalid;
+  const truncated = envelope?.truncated === true || envelope?.truncatedAny === true
+    || Array.isArray(envelope?.scans)
+      && envelope.scans.some(scan => scan && scan.truncated === true);
+  const terminal = lifecycle.terminalEvidence || {};
+  const trustedTerminal = terminal.identity === 'matched' && terminal.selectedEngines === 'present';
+  const nativePartial = trustedTerminal && terminal.nativeCompletion === 'partial'
+    || lifecycle.attackCompletion?.partial === true || lifecycle.engineIncomplete === true;
+  const completionUnverified = trustedTerminal && terminal.nativeCompletion !== 'completed'
+    || lifecycle.stopRequested === true && lifecycle.scanStopped === false;
+  const coverageCompleteness = !valid ? 'unverified'
+    : nativePartial || truncated ? 'partial'
+      : completionUnverified ? 'unverified' : 'complete';
+  const reason = !present ? 'no_export' : !shapeValid ? 'malformed_export_envelope'
+    : explicitlyInvalid ? 'export_not_verified'
+      : !valid ? 'export_not_verified'
+        : nativePartial ? 'partial_native_coverage'
+          : truncated ? 'truncated_export'
+            : completionUnverified ? 'native_completion_unverified' : 'export';
+  return { envelope, present, shapeValid, valid, coverageCompleteness, reason };
+}
+
 function createFindingFingerprintDiff({ baseline = {}, final = {}, agent = null } = {}) {
   const baselineMap = findingMap(baseline);
   const finalMap = findingMap(final);
@@ -57,11 +125,15 @@ function findingMap(coverage = {}) {
 }
 
 function rawFindingsFromCoverage(coverage = {}) {
+  coverage = coverage && typeof coverage === 'object' ? coverage : {};
   const ptk = coverage && coverage.ptk || {};
+  const assessment = exportAssessment(ptk);
+  if (assessment.shapeValid) {
+    const fromExport = extractPtkFindings(assessment.envelope);
+    if (fromExport.length || assessment.valid) return fromExport;
+  }
   const sources = [
-    ptk.evidence,
-    ptk.evidence && ptk.evidence.export,
-    ptk.export,
+    ptk.evidence && ptk.evidence.findings,
     ptk.findings,
     ptk.findings && ptk.findings.findings,
     coverage.agentPtkSignals,
@@ -74,19 +146,18 @@ function rawFindingsFromCoverage(coverage = {}) {
 }
 
 function findingSourceSummary(coverage = {}) {
+  coverage = coverage && typeof coverage === 'object' ? coverage : {};
   const ptk = coverage && coverage.ptk || {};
-  const hasExport = Boolean(
-    ptk.evidence && ptk.evidence.export ||
-    ptk.export ||
-    ptk.exported && ptk.evidence
-  );
-  if (hasExport) {
+  const assessment = exportAssessment(ptk);
+  if (assessment.present) {
     return {
-      source: 'export',
-      complete: true,
-      diagnosticOnly: false,
+      source: assessment.shapeValid ? 'export' : 'malformed-export',
+      complete: assessment.valid && assessment.coverageCompleteness === 'complete',
+      diagnosticOnly: !assessment.valid,
       count: findingMap(coverage).size,
-      reason: 'export'
+      reason: assessment.reason,
+      exportValid: assessment.valid,
+      coverageCompleteness: assessment.coverageCompleteness
     };
   }
   const signals = coverage && coverage.agentPtkSignals;

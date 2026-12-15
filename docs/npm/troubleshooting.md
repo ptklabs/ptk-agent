@@ -71,6 +71,18 @@ Check whether:
 
 A completed scan with zero findings is valid. A run where the extension or export failed is not equivalent to zero findings.
 
+## Findings Exported But An Engine Is Incomplete
+
+A completed browser journey and a valid findings export do not establish that every selected engine stopped cleanly. The export can contain useful findings even when an engine reports partial collection or analysis.
+
+In 10.0.0, native SAST collection can finish with partial coverage in some automated browser journeys. Exported findings remain available for review, but partial coverage does not establish complete analysis. When complete coverage is required, inspect each selected engine's lifecycle and completion state before accepting the run.
+
+Inspect `ptk-lifecycle.json` and its `terminalEvidence` field. `identity: matched` and `selectedEngines: present` are required before `physicalShutdown: observed_stopped` is asserted. `nativeCompletion: partial` remains partial even when file and module counters are complete. Missing or mismatched terminal evidence stays `unverified`. The concise CLI output reports engine shutdown, collection/analysis and verified export independently when terminal evidence is available.
+
+If an engine reports `collection_failed`, `error`, `partial`, or an unverified physical Stop, treat the scan as incomplete even if the command exits successfully. Keep the findings as evidence, but do not use the run as a complete-coverage CI acceptance result. `--require-ptk-findings-export` checks export availability, and `--require-ptk-attack-completion` checks planned attack progress; neither alone certifies native engine collection or physical Stop. Existing CLI exit codes and strict benchmark criteria are unchanged.
+
+When reporting this issue, include the redacted before-Stop and after-Stop lifecycle states and the selected engine names. A repeat is useful only if it captures the missing failure detail or establishes whether the issue varies between runs.
+
 ## Browser Launch Fails
 
 Try a headed Chromium run first:
